@@ -1,0 +1,13 @@
+/target
+/dist
+# Game files must never be committed
+*.dat
+*.exe
+*.anm
+*.ecl
+*.std
+*.msg
+*.wav
+*.ogg
+*.mid
+*.rpy

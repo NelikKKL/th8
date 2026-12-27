@@ -1,0 +1,35 @@
+name: Build web
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Refuse game files
+        run: |
+          if git ls-files | grep -iE '\.(dat|exe|dll|anm|ecl|std|msg|wav|ogg|mid|rpy)$'; then
+            echo "Game files must not be committed"; exit 1
+          fi
+      - name: Install target
+        run: rustup target add wasm32-unknown-unknown
+      - name: Test
+        run: cargo test
+      - name: Build wasm
+        run: cargo build --release --target wasm32-unknown-unknown
+      - name: Collect site
+        run: |
+          mkdir dist
+          cp web/* LICENSE dist/
+          cp target/wasm32-unknown-unknown/release/th08.wasm dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: th08-web
+          path: dist/
