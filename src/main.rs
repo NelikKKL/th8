@@ -1,10 +1,12 @@
-//! Web entry point, the counterpart of main.cpp. For now it only opens a
-//! th08.dat chosen by the user; nothing is sent anywhere.
+//! Web entry point, the counterpart of main.cpp. For now it opens a th08.dat
+//! chosen by the user and plays ANM scripts; nothing is sent anywhere.
 
 use std::cell::RefCell;
 
+use crate::AnmManager::{AnmLoaded, AnmManager, AnmVm};
 use crate::pbg::PbgArchive::PbgArchive;
 use crate::pbg::PbgFile::StoreFile;
+use crate::th08::{DrawList, Globals};
 use crate::Global::FileSystem;
 
 #[derive(Default)]
@@ -12,6 +14,12 @@ struct WebState {
     input: Vec<u8>,
     output: Vec<u8>,
     archive: PbgArchive,
+    anmManager: AnmManager,
+    anm: AnmLoaded,
+    vm: AnmVm,
+    quad: [f32; 22],
+    stage: Option<Box<Globals>>,
+    drawList: DrawList,
 }
 
 thread_local! {
@@ -78,4 +86,235 @@ pub extern "C" fn th08_extract(index: usize) -> i32 {
 #[no_mangle]
 pub extern "C" fn th08_output_ptr() -> *const u8 {
     with(|state| state.output.as_ptr())
+}
+
+/// Opens an archive entry as an ANM file. Returns the script count, or -1.
+#[no_mangle]
+pub extern "C" fn th08_anm_load(index: usize) -> i32 {
+    with(|state| {
+        state.anm = AnmLoaded::default();
+        state.vm = AnmVm::default();
+        let Some(name) = state.archive.GetEntries().get(index).map(|e| e.filename.clone()) else {
+            return -1;
+        };
+        let data = state.archive.ReadDecompressEntry(&name).map(FileSystem::TryDecryptFromTable);
+        match data.and_then(|data| state.anmManager.LoadAnm(data)) {
+            Some(anm) => {
+                state.anm = anm;
+                state.anm.scripts.len() as i32
+            }
+            None => -1,
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_anm_texture_count() -> usize {
+    with(|state| state.anm.textures.len())
+}
+
+/// Copies one RGBA texture to the output buffer and returns width << 16 | height.
+#[no_mangle]
+pub extern "C" fn th08_anm_texture(index: usize) -> u32 {
+    with(|state| {
+        let Some(texture) = state.anm.textures.get(index) else {
+            return 0;
+        };
+        state.output = texture.rgba.clone();
+        (texture.width as u32) << 16 | texture.height as u32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_anm_start(script: usize) {
+    with(|state| {
+        state.vm = AnmVm::default();
+        state.anmManager.ExecuteAnmIdx(&mut state.anm, &mut state.vm, script);
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_anm_interrupt(interrupt: i32) {
+    with(|state| state.vm.pendingInterrupt = interrupt as i16)
+}
+
+/// Advances one frame.
+#[no_mangle]
+pub extern "C" fn th08_anm_update() {
+    with(|state| {
+        state.anmManager.ExecuteScript(&mut state.anm, &mut state.vm);
+    })
+}
+
+/// Fills the quad buffer: 4 x (x, y, u, v), r, g, b, a, texture, blend mode.
+/// Returns 0 if there is nothing to draw.
+#[no_mangle]
+pub extern "C" fn th08_anm_draw(originX: f32, originY: f32) -> i32 {
+    with(|state| {
+        let mut vm = state.vm;
+        vm.pos.x += vm.pos2.x + originX;
+        vm.pos.y += vm.pos2.y + originY;
+        let Some(quad) = state.anmManager.Draw2D(&state.anm, &vm) else {
+            return 0;
+        };
+        for i in 0..4 {
+            let vertex = [quad.pos[i].x, quad.pos[i].y, quad.textureUV[i].x, quad.textureUV[i].y];
+            state.quad[i * 4..i * 4 + 4].copy_from_slice(&vertex);
+        }
+        let color = quad.diffuse;
+        let rest = [color.r(), color.g(), color.b(), color.a()].map(|c| f32::from(c) / 255.0);
+        state.quad[16..20].copy_from_slice(&rest);
+        state.quad[20] = quad.texture as f32;
+        state.quad[21] = f32::from(quad.blendMode);
+        1
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_anm_quad_ptr() -> *const f32 {
+    with(|state| state.quad.as_ptr())
+}
+
+// Stage preview.
+
+/// Loads stage `stage` (0 based). Returns 0, or -1 with a message in the output.
+#[no_mangle]
+pub extern "C" fn th08_stage_load(stage: usize, difficulty: i32, seed: u32) -> i32 {
+    with(|state| {
+        state.stage = None;
+        let mut globals = Box::new(Globals::new(seed as u16, difficulty));
+        match globals.LoadStage(&mut state.archive, stage) {
+            Ok(()) => {
+                state.stage = Some(globals);
+                0
+            }
+            Err(message) => {
+                state.output = message.into_bytes();
+                -1
+            }
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_output_len() -> usize {
+    with(|state| state.output.len())
+}
+
+#[no_mangle]
+pub extern "C" fn th08_stage_file_texture_count(file: usize) -> usize {
+    with(|state| {
+        state
+            .stage
+            .as_ref()
+            .and_then(|g| g.anmFiles.get(file))
+            .map_or(0, |anm| anm.textures.len())
+    })
+}
+
+/// Copies one texture to the output and returns width << 16 | height.
+#[no_mangle]
+pub extern "C" fn th08_stage_texture(file: usize, index: usize) -> u32 {
+    with(|state| {
+        let texture = state
+            .stage
+            .as_ref()
+            .and_then(|g| g.anmFiles.get(file))
+            .and_then(|anm| anm.textures.get(index));
+        let Some(texture) = texture else {
+            return 0;
+        };
+        state.output = texture.rgba.clone();
+        (texture.width as u32) << 16 | texture.height as u32
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_stage_frame(input: u32) {
+    with(|state| {
+        if let Some(globals) = state.stage.as_mut() {
+            globals.Frame(input);
+        }
+    })
+}
+
+/// Direct movement, for touch and mouse dragging.
+#[no_mangle]
+pub extern "C" fn th08_stage_move(dx: f32, dy: f32) {
+    with(|state| {
+        if let Some(globals) = state.stage.as_mut() {
+            globals.player.Move(dx, dy);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_stage_draw() {
+    with(|state| {
+        if let Some(globals) = state.stage.as_ref() {
+            globals.Draw(&mut state.drawList);
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn th08_vertices_ptr() -> *const f32 {
+    with(|state| state.drawList.vertices.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn th08_vertices_len() -> usize {
+    with(|state| state.drawList.vertices.len())
+}
+
+#[no_mangle]
+pub extern "C" fn th08_batches_ptr() -> *const f32 {
+    with(|state| state.drawList.batches.as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn th08_batches_len() -> usize {
+    with(|state| state.drawList.batches.len())
+}
+
+/// 0 frame, 1 enemies, 2 bullets, 3 hits, 4 graze, 5 boss life (-1: none),
+/// 6 spell card number (-1: none).
+#[no_mangle]
+pub extern "C" fn th08_stage_info(index: u32) -> i32 {
+    with(|state| {
+        let Some(g) = state.stage.as_ref() else {
+            return 0;
+        };
+        match index {
+            0 => g.frameCounter as i32,
+            1 => g.enemyManager.activeEnemyCount,
+            2 => g.bulletManager.activeBulletCount,
+            3 => g.player.hits as i32,
+            4 => g.player.grazes as i32,
+            5 => g.enemyManager.bosses[0]
+                .and_then(|slot| g.enemyManager.enemies[slot].as_ref())
+                .map_or(-1, |boss| boss.life),
+            6 => {
+                if g.spellcardActive {
+                    g.spellcardNumber
+                } else {
+                    -1
+                }
+            }
+            _ => 0,
+        }
+    })
+}
+
+/// Lists ECL features that were reached but are not ported.
+#[no_mangle]
+pub extern "C" fn th08_stage_unported() -> usize {
+    with(|state| {
+        let text = state.stage.as_ref().map_or_else(String::new, |g| {
+            let items: Vec<String> = g.unported.iter().map(|(opcode, arg)| format!("{opcode}:{arg}")).collect();
+            items.join(" ")
+        });
+        state.output = text.into_bytes();
+        state.output.len()
+    })
 }

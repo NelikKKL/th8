@@ -44,3 +44,24 @@ impl std::ops::SubAssign for Float3 {
         self.z -= other.z;
     }
 }
+
+impl std::ops::Add for Float3 {
+    type Output = Float3;
+    fn add(self, other: Float3) -> Float3 {
+        Float3::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    }
+}
+
+impl std::ops::Sub for Float3 {
+    type Output = Float3;
+    fn sub(self, other: Float3) -> Float3 {
+        Float3::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    }
+}
+
+impl std::ops::Mul<f32> for Float3 {
+    type Output = Float3;
+    fn mul(self, scalar: f32) -> Float3 {
+        Float3::new(self.x * scalar, self.y * scalar, self.z * scalar)
+    }
+}

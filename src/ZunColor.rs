@@ -38,3 +38,19 @@ impl ZunColor {
         self.d3dColor.to_le_bytes()[3]
     }
 }
+
+pub const COLOR_B: usize = 0;
+pub const COLOR_G: usize = 1;
+pub const COLOR_R: usize = 2;
+pub const COLOR_A: usize = 3;
+
+impl ZunColor {
+    pub fn Get(self, channel: usize) -> u8 {
+        self.d3dColor.to_le_bytes()[channel]
+    }
+    pub fn Set(&mut self, channel: usize, value: u8) {
+        let mut bytes = self.d3dColor.to_le_bytes();
+        bytes[channel] = value;
+        self.d3dColor = u32::from_le_bytes(bytes);
+    }
+}

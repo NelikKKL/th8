@@ -8,6 +8,9 @@
   :root { color-scheme: light dark; }
   body { font: 16px/1.5 system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; }
   li { cursor: pointer; }
+  canvas { width: 100%; max-width: 640px; aspect-ratio: 4 / 3; }
+  select { max-width: 100%; }
+  #game { touch-action: none; }
 </style>
 </head>
 <body>
@@ -15,6 +18,37 @@
 <p>Выберите свой <code>th08.dat</code>. Файл обрабатывается только в браузере.</p>
 <input type="file" id="file" accept=".dat">
 <p id="status"></p>
+<section id="viewer" hidden>
+  <p><select id="anm" aria-label="ANM"></select> <select id="script" aria-label="Скрипт"></select></p>
+  <p>
+    <button id="restart">Заново</button>
+    <label>Прерывание <input id="interrupt" type="number" value="1" min="1" max="99"></label>
+    <button id="send">Отправить</button>
+    <label><input id="center" type="checkbox" checked> В центре экрана</label>
+  </p>
+  <canvas id="screen" width="640" height="480"></canvas>
+</section>
+<section id="stageSection" hidden>
+  <h2>Уровень</h2>
+  <p>
+    <select id="stage" aria-label="Уровень">
+      <option value="0">Stage 1</option><option value="1">Stage 2</option><option value="2">Stage 3</option>
+      <option value="3">Stage 4A</option><option value="4">Stage 4B</option><option value="5">Stage 5</option>
+      <option value="6">Stage 6A</option><option value="7">Stage 6B</option><option value="8">Extra</option>
+    </select>
+    <select id="difficulty" aria-label="Сложность">
+      <option value="0">Easy</option><option value="1" selected>Normal</option>
+      <option value="2">Hard</option><option value="3">Lunatic</option><option value="4">Extra</option>
+    </select>
+    <button id="start">Запустить</button>
+    <button id="pause">Пауза</button>
+  </p>
+  <p>Стрелки: движение. Shift: фокус. Z: стрельба. X: убрать пули. На телефоне тяните по полю.</p>
+  <p><label><input id="autofire" type="checkbox" checked> Стрелять постоянно</label></p>
+  <canvas id="game" width="640" height="480" tabindex="0"></canvas>
+  <p id="stageStatus"></p>
+</section>
+<h2>Файлы</h2>
 <ul id="list"></ul>
 <script type="module" src="main.js"></script>
 </body>

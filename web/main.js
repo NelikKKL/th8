@@ -1,5 +1,7 @@
 const status = document.querySelector("#status");
 const list = document.querySelector("#list");
+import { setEntries } from "./viewer.js";
+import { setStage } from "./stage.js";
 
 const { instance } = await WebAssembly.instantiateStreaming(fetch("th08.wasm"), {});
 const th08 = instance.exports;
@@ -35,11 +37,15 @@ document.querySelector("#file").addEventListener("change", async (event) => {
   const count = th08.th08_load();
   list.replaceChildren();
   status.textContent = count < 0 ? "Это не архив PBGZ" : `Файлов в архиве: ${count}`;
+  const names = [];
   for (let index = 0; index < count; index++) {
     const name = entryName(index);
+    names.push(name);
     const item = document.createElement("li");
     item.textContent = `${name} (${th08.th08_entry_size(index)} байт)`;
     item.addEventListener("click", () => save(index, name));
     list.append(item);
   }
+  setEntries(th08, names);
+  setStage(th08, count > 0);
 });

@@ -6,3 +6,7 @@ pub const ZUN_2PI: f32 = ZUN_PI * 2.0;
 pub fn sincos(angle: f32) -> (f64, f64) {
     (angle as f64).sin_cos()
 }
+
+pub fn VectorAngle(y: f32, x: f32) -> f32 {
+    (y as f64).atan2(x as f64) as f32
+}

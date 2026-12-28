@@ -10,7 +10,7 @@ pub struct PbgArchiveEntry {
     pub filename: String,
     pub dataOffset: u32,
     pub decompressedSize: u32,
-    pub unk: u32,
+    pub unconsumedMetadata: u32,
 }
 
 #[derive(Default)]
@@ -137,10 +137,10 @@ impl PbgArchive {
                 filename,
                 dataOffset: Self::SeekPastInt(&mut entryData)?,
                 decompressedSize: Self::SeekPastInt(&mut entryData)?,
-                unk: Self::SeekPastInt(&mut entryData)?,
+                unconsumedMetadata: Self::SeekPastInt(&mut entryData)?,
             });
         }
-        buffer.push(PbgArchiveEntry { filename: String::new(), dataOffset, decompressedSize: 0, unk: 0 });
+        buffer.push(PbgArchiveEntry { filename: String::new(), dataOffset, decompressedSize: 0, unconsumedMetadata: 0 });
         Some(buffer)
     }
 
