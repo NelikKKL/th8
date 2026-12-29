@@ -77,7 +77,19 @@ function loadTextures() {
 
 function start() {
   const seed = Math.floor(Math.random() * 0x10000);
-  const result = th08.th08_stage_load(Number($("stage").value), Number($("difficulty").value), seed);
+  let result;
+  try {
+    result = th08.th08_stage_load(
+    Number($("stage").value),
+    Number($("difficulty").value),
+    seed,
+    Number($("team").value),
+    );
+  } catch (error) {
+    running = false;
+    reportCrash(error);
+    return;
+  }
   running = result === 0;
   paused = false;
   if (!running) {
@@ -116,14 +128,35 @@ function showStatus() {
   if (++statusAge < 15) return;
   statusAge = 0;
   const info = (i) => th08.th08_stage_info(i);
-  let text = `Кадр ${info(0)}, врагов ${info(1)}, пуль ${info(2)}, попаданий ${info(3)}, graze ${info(4)}`;
+  let text =
+    `Жизни ${info(7)}, бомбы ${info(8)}, сила ${info(9)}, очки ${info(10) * 10}, ` +
+    `гейдж ${(info(12) / 100).toFixed(0)}%, time ${info(11)}, graze ${info(4)}, ` +
+    `смертей ${info(3)}. Кадр ${info(0)}, врагов ${info(1)}, пуль ${info(2)}`;
   if (info(5) >= 0) text += `, жизнь босса ${info(5)}`;
   if (info(6) >= 0) text += `, spell ${info(6)}`;
+  if (info(13)) text += ". GAME OVER";
   if (th08.th08_stage_unported() > 0) text += `. Не перенесено (opcode:номер): ${output()}`;
   $("stageStatus").textContent = text;
 }
 
-const keys = { ArrowUp: 1, ArrowDown: 2, ArrowLeft: 4, ArrowRight: 8, KeyZ: 16, ShiftLeft: 32, ShiftRight: 32, KeyX: 64 };
+// TH_BUTTON_* bits.
+const keys = {
+  KeyZ: 0x1, KeyX: 0x2, ShiftLeft: 0x4, ShiftRight: 0x4,
+  ArrowUp: 0x10, ArrowDown: 0x20, ArrowLeft: 0x40, ArrowRight: 0x80,
+};
+let bombFrames = 0;
+$("bomb").addEventListener("click", () => (bombFrames = 3));
+
+function input() {
+  let bits = held;
+  if ($("autofire").checked) bits |= 0x1;
+  if ($("focus").checked) bits |= 0x4;
+  if (bombFrames > 0) {
+    bombFrames--;
+    bits |= 0x2;
+  }
+  return bits;
+}
 let held = 0;
 for (const [type, down] of [["keydown", true], ["keyup", false]]) {
   addEventListener(type, (event) => {
@@ -159,6 +192,13 @@ export function setStage(exports, available) {
 $("start").addEventListener("click", start);
 $("pause").addEventListener("click", () => (paused = !paused));
 
+function reportCrash(error) {
+  const length = th08.th08_panic_len();
+  const bytes = new Uint8Array(th08.memory.buffer, th08.th08_panic_ptr() >>> 0, length);
+  const message = length ? new TextDecoder().decode(bytes) : String(error);
+  $("stageStatus").textContent = `Ошибка, пришлите этот текст и обновите страницу: ${message}`;
+}
+
 const step = 1000 / 60;
 let previous = 0;
 let pending = 0;
@@ -166,11 +206,16 @@ function frame(now) {
   pending = Math.min(pending + now - previous, 5 * step);
   previous = now;
   if (running) {
-    for (; pending >= step; pending -= step) {
-      if (!paused) th08.th08_stage_frame(held | ($("autofire").checked ? 16 : 0));
+    try {
+      for (; pending >= step; pending -= step) {
+        if (!paused) th08.th08_stage_frame(input());
+      }
+      draw();
+      showStatus();
+    } catch (error) {
+      running = false;
+      reportCrash(error);
     }
-    draw();
-    showStatus();
   } else {
     pending = 0;
   }

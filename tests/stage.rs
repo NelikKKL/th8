@@ -2,6 +2,7 @@
 #![allow(non_snake_case)]
 
 use th08::th08::{DrawList, Globals};
+use th08::Float3::Float3;
 
 const I0: u32 = 10000;
 const I1: u32 = 10001;
@@ -54,8 +55,9 @@ fn build() -> Vec<u8> {
     u32s(&mut file, &[mainAt, childAt]);
     assert_eq!(file.len(), timelineAt as usize);
 
-    // Timeline: spawn sub 0 at (192, 100) with 40 life.
-    u32s(&mut file, &[0]);
+    // Timeline: spawn sub 0 at (192, 100) with 40 life. At frame 100, after the
+    // bullet cancel field of the player's entrance is gone.
+    u32s(&mut file, &[100]);
     file.extend_from_slice(&0i16.to_le_bytes());
     file.extend_from_slice(&[32, 0xff]);
     u32s(&mut file, &[0, 192f32.to_bits(), 100f32.to_bits(), 40, -1i32 as u32, 100]);
@@ -70,13 +72,22 @@ fn build() -> Vec<u8> {
 fn start() -> Globals {
     let mut globals = Globals::new(0x1234, 1);
     assert!(globals.eclManager.Load(build()));
+    // There is no .sht file here, so give the player a hitbox.
+    globals.player.hurtboxHalfSize = Float3::new(1.5, 1.5, 5.0);
     globals
+}
+
+/// Runs up to and including the frame that spawns the enemy.
+fn spawn(globals: &mut Globals) {
+    for _ in 0..101 {
+        globals.Frame(0);
+    }
 }
 
 #[test]
 fn script_spawns_an_enemy_that_shoots_a_circle() {
     let mut globals = start();
-    globals.Frame(0);
+    spawn(&mut globals);
 
     let enemy = globals.enemyManager.enemies[0].as_ref().expect("enemy");
     assert_eq!(enemy.life, 40);
@@ -92,12 +103,26 @@ fn script_spawns_an_enemy_that_shoots_a_circle() {
 #[test]
 fn bullets_hit_once_and_leave_the_screen() {
     let mut globals = start();
+    spawn(&mut globals);
     for _ in 0..300 {
         globals.Frame(0);
     }
     assert_eq!(globals.bulletManager.activeBulletCount, 0);
     // One bullet of the ring flies straight down into the player.
     assert_eq!(globals.player.hits, 1);
+    assert_eq!(globals.gameManager.livesRemaining, 1);
+}
+
+#[test]
+fn power_items_are_collected() {
+    let mut globals = Globals::new(1, 1);
+    globals.player.itemCollectionHalfSize = Float3::new(12.0, 12.0, 5.0);
+    globals.Frame(0);
+    let position = globals.player.position;
+    globals.SpawnItem(position, 0, 0);
+    globals.Frame(0);
+    assert_eq!(globals.gameManager.power, 1);
+    assert!(globals.itemManager.itemList.is_empty());
 }
 
 #[test]

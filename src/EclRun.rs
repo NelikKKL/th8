@@ -9,7 +9,9 @@ use crate::EnemyManager::{
     Enemy, EnemyChildEclBlock, ENEMY_MOVEMENT_MODE_ORBIT, ENEMY_MOVEMENT_MODE_POLAR,
 };
 use crate::Float3::Float3;
+use crate::GameManager::MAX_POWER;
 use crate::Global::AddNormalizeAngle;
+use crate::ItemManager::{ITEM_POINT, ITEM_POWER_BIG, ITEM_POWER_SMALL, ITEM_STATE_DEFAULT};
 use crate::ZunMath::VectorAngle;
 
 /// Stops a broken script from hanging the tab. Not in the original.
@@ -912,7 +914,30 @@ impl Globals {
                 enemy.deathAnm2 = byte!(1);
                 enemy.deathAnm3 = byte!(2);
             }
+            141 => {
+                let itemType = int!(0);
+                g.SpawnItem(enemy.position, itemType, ITEM_STATE_DEFAULT);
+            }
+            // DROP_POWER_OR_POINT_ITEMS, DROP_POINT_ITEMS
+            142 | 168 => {
+                let count = int!(0).clamp(0, 256);
+                for i in 0..count {
+                    let position = g.ScatteredPosition(enemy.position);
+                    let itemType = if ins.opcode == 168 || g.gameManager.power >= MAX_POWER {
+                        ITEM_POINT
+                    } else if i != 0 {
+                        ITEM_POWER_SMALL
+                    } else {
+                        ITEM_POWER_BIG
+                    };
+                    g.SpawnItem(position, itemType, ITEM_STATE_DEFAULT);
+                }
+            }
             143 => enemy.itemDropType = int!(0),
+            144 => {
+                enemy.pointItemDropCount = int!(0);
+                enemy.powerOrPointItemDropCount = int!(1);
+            }
             145 => enemy.rotateAnmWithMovement = byte!(0) != 0,
             146 => {
                 let value = int!(0);

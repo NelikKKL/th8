@@ -13,6 +13,7 @@ pub mod EnemyTimeline;
 pub mod Float3;
 pub mod GameManager;
 pub mod Global;
+pub mod ItemManager;
 pub mod Player;
 pub mod Supervisor;
 pub mod ZunBool;

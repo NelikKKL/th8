@@ -7,7 +7,8 @@
 **Это не играбельная игра.** Сейчас можно открыть свой `th08.dat`, распаковать файлы, посмотреть ANM-анимации и запустить
 предпросмотр уровня: волны врагов и пули по настоящим ECL-скриптам.
 
-В предпросмотре игрок — временная заглушка: скорость, хитбокс и урон выстрела придуманы и не взяты из оригинала.
+Игрок, выстрелы, опции, смерть и предметы перенесены и берут данные из `.sht` и `.anm`. Бомбы пока заглушка:
+они только убирают пули и дают неуязвимость.
 В репозитории только код, ассетов нет.
 
 ## Правила переноса
@@ -24,21 +25,24 @@
 | pbg/Lzss, pbg/PbgArchive, pbg/PbgFile | перенесены |
 | pbg/PbgMemory | не нужен в Rust |
 | AnmManager | частично: загрузка ANM, ExecuteScript, 2D-отрисовка. Нет 3D, текста, поверхностей, внешних текстур |
-| EclManager, EclRun, EclOperands, EclDependencies | перенесены без эффектов, предметов, звука и диалогов |
+| EclManager, EclRun, EclOperands, EclDependencies | перенесены без эффектов, звука и диалогов |
 | EclExIns | не начат (спецэффекты отдельных боссов) |
-| EnemyManager, EnemyManagerUpdate, EnemyTimeline | частично: нет предметов, эффектов, маркеров боссов, шлейфов |
-| BulletManager | частично: пули и лазеры без звука, предметов и отмены бомбой |
-| GameManager | только сложность, ранг, границы поля, счёт |
-| Player | **заглушка, не порт** |
+| EnemyManager, EnemyManagerUpdate, EnemyTimeline | частично: нет эффектов, маркеров боссов, шлейфов |
+| BulletManager | частично: нет звука |
+| Player | перенесён без бомб, эффектов и звука |
+| PlayerBomb | не начат (заглушка в Player) |
+| ItemManager | перенесён без всплывающих очков и звука |
+| GameManager | частично: ресурсы, ранг, гейдж, счёт |
 | Supervisor | только ZunTimer |
 | Global | частично: Chain, FileSystem, Rng, углы |
 | utils, Float3, ZunMath, ZunColor, ZunResult, ZunBool, inttypes | перенесены (нужное подмножество) |
 | main | заменён веб-точкой входа |
 | th08 | здесь `Globals`: все `g_*` в одной структуре, плюс `DrawList` |
-| Player (настоящий), ItemManager, EffectManager, Background, Spellcard, Gui, AsciiManager, TitleScreen, ResultScreen, звук, реплеи и прочее | не начаты |
+| EffectManager, Background, Spellcard, Gui, AsciiManager, TitleScreen, ResultScreen, звук, реплеи и прочее | не начаты |
 
 Частота кадров фиксирована, `framerateMultiplier` всегда 1. Совпадение с оригиналом кадр в кадр
-(реплеи) не проверялось.
+(реплеи) не проверялось. `UpdatePersistentShot` перенесён буквально, и по коду неясно, виден ли
+такой лазерный выстрел: это нужно проверить в игре.
 
 ## Сборка
 

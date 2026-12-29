@@ -9,6 +9,8 @@ use crate::BulletManager::BulletSpawnDescriptor;
 use crate::EclManager::{EclManager, EnemyEclContext, MAX_ECL_CALL_DEPTH};
 use crate::EnemyTimeline::EclTimeline;
 use crate::Float3::{Float2, Float3};
+use crate::GameManager::MAX_POWER;
+use crate::ItemManager::{ITEM_POINT, ITEM_POWER_SMALL, ITEM_STATE_DEFAULT};
 use crate::Supervisor::{framerateMultiplier, ZunTimer};
 use crate::ZunColor::ZunColor;
 use crate::ZunMath::VectorAngle;
@@ -16,6 +18,14 @@ use crate::Global::AddNormalizeAngle;
 
 pub const MAX_ENEMIES: usize = 480;
 const MAX_SPAWN_DEPTH: u32 = 12;
+
+/// Power (0) or point (1) item for enemies with drop type -1.
+pub const g_EnemyDropSchedule: [u8; 32] = [
+    0, 0, 1, 0, 1, 0, 0, 0,
+    1, 1, 0, 0, 1, 1, 1, 0,
+    1, 0, 1, 0, 1, 0, 1, 0,
+    1, 0, 0, 1, 1, 1, 0, 0,
+];
 
 pub const ENEMY_MOVEMENT_MODE_NONE: u8 = 0;
 pub const ENEMY_MOVEMENT_MODE_POLAR: u8 = 1;
@@ -135,6 +145,9 @@ pub struct Enemy {
     /// Set when opcode 135 replaces the child context that is running.
     pub releasedChildContext: bool,
     pub damageReductionTimer: i32,
+    pub playerShotHitAccumulator: i32,
+    pub powerOrPointItemDropCount: i32,
+    pub pointItemDropCount: i32,
 
     pub active: bool,
     pub boss: bool,
@@ -325,6 +338,8 @@ pub struct EnemyManager {
     pub lastSpawnFailed: bool,
     pub spawnDepth: u32,
     pub opcode163Value: i32,
+    pub enemyDropCounter: u32,
+    pub enemyDropScheduleIndex: usize,
 }
 
 impl EnemyManager {
@@ -393,6 +408,7 @@ impl Globals {
         };
         let mut enemy = self.enemyManager.spawnTemplate.clone();
         enemy.enemyIndex = slot;
+        enemy.playerShotHitAccumulator = self.player.damageAccumulatorThreshold;
         if life >= 0 {
             enemy.life = life;
         }
@@ -451,6 +467,8 @@ impl Globals {
                 child.suppressDeathEffects = true;
                 child.parentEnemy = None;
                 child.itemDropType = -2;
+                child.powerOrPointItemDropCount = 0;
+                child.pointItemDropCount = 0;
             }
         }
         enemy.parentEnemy = None;
@@ -528,7 +546,7 @@ impl Globals {
         enemy.bulletSpawnDescriptor = self.enemyManager.spawnTemplate.bulletSpawnDescriptor;
         enemy.shootIntervalFrames = 0;
         if enemy.boss {
-            self.player.invulnerable = self.player.invulnerable.max(70);
+            self.GrantInvulnerability(70);
         }
     }
 
@@ -579,6 +597,39 @@ impl Globals {
         self.ClearNonBossForPhase();
         self.ResetForNewPhase(enemy);
         true
+    }
+
+    pub fn DropItems(&mut self, enemy: &mut Enemy, bombHit: bool) {
+        let state = i32::from(bombHit);
+        if enemy.itemDropType >= 0 {
+            self.SpawnItem(enemy.worldPosition, enemy.itemDropType, state);
+        } else if enemy.itemDropType == -1 {
+            if self.enemyManager.enemyDropCounter % 3 == 0 {
+                let index = self.enemyManager.enemyDropScheduleIndex % 32;
+                self.SpawnItem(enemy.worldPosition, i32::from(g_EnemyDropSchedule[index]), state);
+                self.enemyManager.enemyDropScheduleIndex = (index + 1) % 32;
+            }
+            self.enemyManager.enemyDropCounter = self.enemyManager.enemyDropCounter.wrapping_add(1);
+        }
+        let power = enemy.powerOrPointItemDropCount.clamp(0, 256);
+        for _ in 0..power {
+            let position = self.ScatteredPosition(enemy.worldPosition);
+            let kind = if self.gameManager.power < MAX_POWER { ITEM_POWER_SMALL } else { ITEM_POINT };
+            self.SpawnItem(position, kind, ITEM_STATE_DEFAULT);
+        }
+        for _ in 0..enemy.pointItemDropCount.clamp(0, 256) {
+            let position = self.ScatteredPosition(enemy.worldPosition);
+            self.SpawnItem(position, ITEM_POINT, ITEM_STATE_DEFAULT);
+        }
+        enemy.powerOrPointItemDropCount = 0;
+        enemy.pointItemDropCount = 0;
+    }
+
+    /// Up to 64 pixels away on both axes.
+    pub fn ScatteredPosition(&mut self, mut position: Float3) -> Float3 {
+        position.x += self.anmManager.rng.GetRandomF32() * 128.0 - 64.0;
+        position.y += self.anmManager.rng.GetRandomF32() * 128.0 - 64.0;
+        position
     }
 
     pub fn UpdateYoukaiAlignment(&mut self, enemy: &mut Enemy) {

@@ -179,11 +179,11 @@ pub extern "C" fn th08_anm_quad_ptr() -> *const f32 {
 
 /// Loads stage `stage` (0 based). Returns 0, or -1 with a message in the output.
 #[no_mangle]
-pub extern "C" fn th08_stage_load(stage: usize, difficulty: i32, seed: u32) -> i32 {
+pub extern "C" fn th08_stage_load(stage: usize, difficulty: i32, seed: u32, shotType: i32) -> i32 {
     with(|state| {
         state.stage = None;
         let mut globals = Box::new(Globals::new(seed as u16, difficulty));
-        match globals.LoadStage(&mut state.archive, stage) {
+        match globals.LoadStage(&mut state.archive, stage, shotType) {
             Ok(()) => {
                 state.stage = Some(globals);
                 0
@@ -251,7 +251,7 @@ pub extern "C" fn th08_stage_move(dx: f32, dy: f32) {
 #[no_mangle]
 pub extern "C" fn th08_stage_draw() {
     with(|state| {
-        if let Some(globals) = state.stage.as_ref() {
+        if let Some(globals) = state.stage.as_mut() {
             globals.Draw(&mut state.drawList);
         }
     })
@@ -277,8 +277,9 @@ pub extern "C" fn th08_batches_len() -> usize {
     with(|state| state.drawList.batches.len())
 }
 
-/// 0 frame, 1 enemies, 2 bullets, 3 hits, 4 graze, 5 boss life (-1: none),
-/// 6 spell card number (-1: none).
+/// 0 frame, 1 enemies, 2 bullets, 3 deaths, 4 graze, 5 boss life (-1: none),
+/// 6 spell card (-1: none), 7 lives, 8 bombs, 9 power, 10 score / 10,
+/// 11 time orbs, 12 youkai gauge, 13 game over, 14 point items.
 #[no_mangle]
 pub extern "C" fn th08_stage_info(index: u32) -> i32 {
     with(|state| {
@@ -290,7 +291,7 @@ pub extern "C" fn th08_stage_info(index: u32) -> i32 {
             1 => g.enemyManager.activeEnemyCount,
             2 => g.bulletManager.activeBulletCount,
             3 => g.player.hits as i32,
-            4 => g.player.grazes as i32,
+            4 => g.gameManager.graze,
             5 => g.enemyManager.bosses[0]
                 .and_then(|slot| g.enemyManager.enemies[slot].as_ref())
                 .map_or(-1, |boss| boss.life),
@@ -301,6 +302,14 @@ pub extern "C" fn th08_stage_info(index: u32) -> i32 {
                     -1
                 }
             }
+            7 => g.gameManager.livesRemaining,
+            8 => g.gameManager.bombsRemaining,
+            9 => g.gameManager.power,
+            10 => g.gameManager.score.min(i64::from(i32::MAX)) as i32,
+            11 => g.gameManager.currentTimeOrbs,
+            12 => g.gameManager.youkaiGauge,
+            13 => i32::from(g.gameManager.gameOver),
+            14 => g.gameManager.pointItemsCollected,
             _ => 0,
         }
     })
@@ -317,4 +326,29 @@ pub extern "C" fn th08_stage_unported() -> usize {
         state.output = text.into_bytes();
         state.output.len()
     })
+}
+
+// Panic reporting. A panic aborts the module, so the message is kept in its own
+// cell that can still be read afterwards.
+
+thread_local! {
+    static PANIC_MESSAGE: RefCell<Vec<u8>> = RefCell::new(Vec::new());
+}
+
+#[no_mangle]
+pub extern "C" fn th08_init() {
+    std::panic::set_hook(Box::new(|info| {
+        let message = info.to_string().into_bytes();
+        PANIC_MESSAGE.with(|cell| *cell.borrow_mut() = message);
+    }));
+}
+
+#[no_mangle]
+pub extern "C" fn th08_panic_ptr() -> *const u8 {
+    PANIC_MESSAGE.with(|cell| cell.borrow().as_ptr())
+}
+
+#[no_mangle]
+pub extern "C" fn th08_panic_len() -> usize {
+    PANIC_MESSAGE.with(|cell| cell.borrow().len())
 }

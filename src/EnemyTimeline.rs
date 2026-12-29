@@ -66,7 +66,11 @@ impl Globals {
                 self.SpawnEnemy1(a[0], Float3::new(f[1], f[2], 0.0), a[3], a[4], a[5], false);
             }
             11 | 12 if spawnAllowed => {
-                self.SpawnEnemy1(a[0], Float3::new(f[1], f[2], 0.0), a[3], -1, a[6], mirrored);
+                let slot = self.SpawnEnemy1(a[0], Float3::new(f[1], f[2], 0.0), a[3], -1, a[6], mirrored);
+                if let Some(Some(enemy)) = slot.map(|slot| self.enemyManager.enemies[slot].as_mut()) {
+                    enemy.pointItemDropCount = a[4];
+                    enemy.powerOrPointItemDropCount = a[5];
+                }
             }
             2 | 4 if spawnAllowed => {
                 let x = self.anmManager.rng.GetRandomF32InRange(f[2] - f[1]) + f[1];

@@ -1,10 +1,9 @@
-//! EnemyManager::OnUpdate (EnemyManagerUpdate.cpp). Player collision and damage
-//! use the stand-in in Player.rs.
+//! EnemyManager::OnUpdate (EnemyManagerUpdate.cpp).
 
 use crate::th08::{DrawList, Globals};
 use crate::EnemyManager::{Enemy, MAX_ENEMIES};
 use crate::Float3::Float3;
-use crate::Player::SHOT_DAMAGE;
+use crate::ItemManager::{ITEM_STATE_AUTOCOLLECT, ITEM_TIME};
 use crate::ZunColor::{COLOR_A, COLOR_B, COLOR_G, COLOR_R};
 
 fn UpdateWorldPosition(enemy: &mut Enemy) {
@@ -31,6 +30,9 @@ impl Globals {
                 self.enemyManager.enemies[index] = Some(enemy);
             } else {
                 self.enemyManager.occupied[index] = false;
+                if self.player.optionHomingTarget == Some(index) {
+                    self.player.optionHomingTarget = None;
+                }
             }
         }
     }
@@ -135,39 +137,85 @@ impl Globals {
         true
     }
 
-    /// Body collision and the test shot. Returns true if damage was dealt.
+    /// Body collision and player damage. Returns true if damage was dealt.
     fn UpdateEnemyContact(&mut self, enemy: &mut Enemy) -> bool {
         if enemy.noSprite || enemy.hidePrimaryAnm || enemy.youkaiAligned {
             return false;
         }
         if enemy.collision {
+            // CheckPlayerCollision shrinks the box before the hurtbox test.
             let size: Float3 = enemy.hitboxDimensions * (2.0 / 3.0);
-            self.player.CheckBulletCollision(&enemy.worldPosition, &size);
+            self.CheckBulletCollision(&enemy.worldPosition, &size);
         }
         enemy.lastDamage = 0;
-        if !enemy.acceptsDamage || !self.player.shooting {
-            return false;
-        }
-        let dx = (self.player.position.x - enemy.worldPosition.x).abs();
-        let y = enemy.worldPosition.y;
-        if dx > enemy.hitboxDimensions.x / 2.0 + 8.0 || y >= self.player.position.y || y < -16.0 {
+        if !enemy.acceptsDamage {
             return false;
         }
 
-        let mut damage = SHOT_DAMAGE;
-        if enemy.damageable {
-            if self.spellcardActive && damage > 7 {
-                damage /= 7;
-            }
-            if enemy.damageReductionTimer > 0 {
-                damage = if enemy.boss { damage / 9 } else { 0 };
-            }
-            enemy.life -= damage;
-            enemy.lastDamage = damage;
-            self.ApplyDamageToParent(enemy, damage);
-            self.gameManager.AddScore(10 * (damage / 5));
+        let mut damageOccurred = false;
+        let mut damage = self.CalcDamageToEnemy(
+            enemy.worldPosition,
+            enemy.hitboxDimensions,
+            &mut enemy.playerShotHitAccumulator,
+        );
+        if enemy.secondaryHitboxDimensions.x > 0.0 {
+            let extraDamage = self.CalcDamageToEnemy(
+                enemy.worldPosition,
+                enemy.secondaryHitboxDimensions,
+                &mut enemy.playerShotHitAccumulator,
+            );
+            let divisor = if matches!(self.gameManager.shotType, 3 | 11) { 6.5 } else { 1.7 };
+            damage = (damage as f32 + extraDamage as f32 / divisor) as i32;
         }
-        true
+
+        if damage > 0 {
+            damage = damage.min(70);
+            self.gameManager.AddScore(10 * (damage / 5));
+            if enemy.damageable {
+                if self.spellcardActive {
+                    damage = if damage > 7 { damage / 7 } else { damage.min(1) };
+                }
+                if enemy.damageReductionTimer > 0 {
+                    damage = if enemy.boss { damage / 9 } else { 0 };
+                }
+                enemy.life -= damage;
+                enemy.lastDamage = damage;
+                self.ApplyDamageToParent(enemy, damage);
+            }
+            damageOccurred = true;
+        }
+        self.UpdateHomingTarget(enemy);
+        damageOccurred
+    }
+
+    /// Remembers the enemies that homing shots and options follow.
+    fn UpdateHomingTarget(&mut self, enemy: &Enemy) {
+        let player = self.player.position;
+        let position = enemy.worldPosition;
+        if enemy.boss {
+            let previous = (self.player.tailPosition0.x - player.x).abs();
+            if !self.player.enemyTrackedPositionValid || previous > (position.x - player.x).abs() {
+                self.player.tailPosition0 = position;
+            }
+            self.player.enemyTrackedPositionValid = true;
+        }
+        if !self.player.enemyTrackedPositionValid && self.player.tailPosition0.y < position.y {
+            self.player.tailPosition0 = position;
+        }
+        if (position.x - player.x).abs() < 64.0 && enemy.parentEnemy.is_none() {
+            let lower = match self.player.optionHomingTarget {
+                None => true,
+                Some(slot) => self
+                    .enemyManager
+                    .enemies
+                    .get(slot)
+                    .and_then(Option::as_ref)
+                    .map_or(true, |other| other.position.y > position.y),
+            };
+            if lower {
+                self.player.optionHomingTarget = Some(enemy.enemyIndex);
+            }
+        }
     }
 
     /// The `process_enemy_death:` block.
@@ -188,7 +236,7 @@ impl Globals {
                 enemy.damageable = false;
                 enemy.deathMode = 0;
                 self.bossPresent = false;
-                self.player.invulnerable = self.player.invulnerable.max(90);
+                self.GrantInvulnerability(90);
                 enemy.pauseTimer = false;
                 enemy.noDamageDuringStop = false;
             }
@@ -207,13 +255,21 @@ impl Globals {
                 if enemy.deathMode != 2 && enemy.boss {
                     self.bossPresent = false;
                 }
+                self.DropItems(enemy, false);
                 if enemy.boss && !self.spellcardActive {
-                    self.DespawnBullets(8000);
+                    let bonus = self.DespawnBullets(8000);
+                    self.gameManager.AddScore(bonus);
                     self.KillAllNonBossEnemies(None);
                 }
                 enemy.life = 0;
             }
             _ => {}
+        }
+
+        if !enemy.suppressDeathEffects
+            && (self.gameManager.GaugeIsExtremelyHuman() || self.gameManager.GaugeIsExtremelyYoukai())
+        {
+            self.SpawnItem(enemy.worldPosition, ITEM_TIME, ITEM_STATE_AUTOCOLLECT);
         }
 
         if enemy.deathCallbackSubId >= 0 {

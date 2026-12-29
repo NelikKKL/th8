@@ -8,12 +8,17 @@ use crate::EclManager::{EclCallParameters, EclManager};
 use crate::EnemyManager::EnemyManager;
 use crate::GameManager::GameManager;
 use crate::Global::FileSystem;
-use crate::Player::{Player, INPUT_CLEAR};
+use crate::ItemManager::ItemManager;
+use crate::Player::{
+    g_Player1ShtFiles, g_Player2ShtFile, g_PlayerAnmFilenames, LoadShtFile, Player, PLAYER_FOCUS_MODE_FOCUSED,
+    PLAYER_SHOT_HIT,
+};
 use crate::pbg::PbgArchive::PbgArchive;
 
 pub const ANM_FILE_SLOT_BULLET_AND_EFFECT: usize = 0;
 pub const ANM_FILE_SLOT_ENEMY_COMMON: usize = 1;
 pub const ANM_FILE_SLOT_ENEMY_STAGE: usize = 2;
+pub const ANM_FILE_SLOT_PLAYER: usize = 3;
 
 pub const g_StageEnemyAnms: [&str; 9] = [
     "stg1enm.anm", "stg2enm.anm", "stg3enm.anm", "stg4aenm.anm", "stg4benm.anm",
@@ -75,6 +80,7 @@ pub struct Globals {
     pub enemyManager: EnemyManager,
     pub bulletManager: BulletManager,
     pub gameManager: GameManager,
+    pub itemManager: ItemManager,
     pub player: Player,
     /// Gui::bossPresent. Timeline spawns pause while a boss is shown.
     pub bossPresent: bool,
@@ -111,9 +117,12 @@ impl Globals {
         let mut globals = Globals::default();
         globals.anmManager.rng.SetSeed(seed);
         globals.gameManager.SetDifficulty(difficulty);
-        globals.anmFiles = (0..3).map(|_| AnmLoaded::default()).collect();
+        globals.anmFiles = (0..4).map(|_| AnmLoaded::default()).collect();
         globals.enemyManager.Initialize();
         globals.bulletManager.Initialize();
+        globals.itemManager.Initialize();
+        globals.gameManager.SetYoukaiGaugeLimits();
+        globals.player.Initialize(0);
         globals
     }
 
@@ -128,19 +137,45 @@ impl Globals {
         }
     }
 
-    /// Loads the files of one stage (0 = stage 1) from th08.dat.
-    pub fn LoadStage(&mut self, archive: &mut PbgArchive, stage: usize) -> Result<(), String> {
+    /// Loads the files of one stage (0 = stage 1) and of one team from th08.dat.
+    pub fn LoadStage(&mut self, archive: &mut PbgArchive, stage: usize, shotType: i32) -> Result<(), String> {
         let enemyAnm = *g_StageEnemyAnms.get(stage).ok_or("bad stage number")?;
-        let files = ["etama.anm", "enemy.anm", enemyAnm];
+        let shotType = shotType.clamp(0, 11);
+        let team = shotType as usize;
+        let mut open = |name: &str| {
+            FileSystem::OpenFile(archive, name, false).ok_or_else(|| format!("{name}: not found"))
+        };
+
+        let files = ["etama.anm", "enemy.anm", enemyAnm, g_PlayerAnmFilenames[team]];
         for (slot, name) in files.iter().enumerate() {
-            let data = FileSystem::OpenFile(archive, name, false).ok_or_else(|| format!("{name}: not found"))?;
+            let data = open(name)?;
             self.anmFiles[slot] = self.anmManager.LoadAnm(data).ok_or_else(|| format!("{name}: cannot load"))?;
         }
         let name = g_StageEclFiles[stage];
-        let data = FileSystem::OpenFile(archive, name, false).ok_or_else(|| format!("{name}: not found"))?;
-        if !self.eclManager.Load(data) {
+        if !self.eclManager.Load(open(name)?) {
             return Err(format!("{name}: unsupported ECL version"));
         }
+        let shtFiles = [g_Player1ShtFiles[team], g_Player2ShtFile[team]];
+        let mut loaded = Vec::new();
+        for name in shtFiles {
+            loaded.push(LoadShtFile(&open(name)?).ok_or_else(|| format!("{name}: cannot load"))?);
+        }
+
+        self.gameManager.shotType = shotType;
+        self.gameManager.SetYoukaiGaugeLimits();
+        self.gameManager.SetStage(stage);
+        self.player.secondaryShtFile = loaded.pop().unwrap_or_default();
+        self.player.primaryShtFile = loaded.pop().unwrap_or_default();
+        self.gameManager.bombsRemaining = self.player.primaryShtFile.initialBombCount as i32;
+        self.player.Initialize(shotType);
+        let script = if shotType < 4 || shotType & 1 == 0 { 0 } else { 5 };
+        SetAndExecuteScriptIdx(
+            &mut self.anmManager,
+            &mut self.anmFiles,
+            ANM_FILE_SLOT_PLAYER,
+            &mut self.player.mainVm,
+            script,
+        );
         self.BulletManager_AddedCallback();
         Ok(())
     }
@@ -158,30 +193,34 @@ impl Globals {
         }
     }
 
-    pub fn Draw(&self, list: &mut DrawList) {
+    pub fn Draw(&mut self, list: &mut DrawList) {
         list.Clear();
         self.EnemyManager_OnDraw(list);
+        self.Player_OnDrawHighPrio(list);
+        self.DrawShots(list, PLAYER_SHOT_HIT);
+        self.ItemManager_OnDraw(list);
+        self.BulletManager_OnDraw(list);
 
-        // Placeholder for the player, with the hitbox on top.
-        if self.player.invulnerable % 8 < 4 {
+        // Stands in for the focus effect that marks the hitbox.
+        if self.player.focusMode == PLAYER_FOCUS_MODE_FOCUSED && !self.gameManager.gameOver {
             let x = self.player.position.x + ARCADE_LEFT;
             let y = self.player.position.y + ARCADE_TOP;
-            let body = if self.player.focusMode { [0.6, 0.3, 1.0, 0.7] } else { [0.9, 0.2, 0.2, 0.7] };
-            list.Rect(x, y, 7.0, body);
-            list.Rect(x, y, 2.0, [1.0, 1.0, 1.0, 1.0]);
+            list.Rect(x, y, 3.0, [1.0, 0.2, 0.2, 1.0]);
+            list.Rect(x, y, 1.5, [1.0, 1.0, 1.0, 1.0]);
         }
-
-        self.BulletManager_OnDraw(list);
     }
 
-    /// One game frame, in chain priority order: enemies, then bullets.
+    /// One game frame, in chain priority order. `input` uses TH_BUTTON_* bits.
     pub fn Frame(&mut self, input: u32) {
-        self.player.Update(input);
-        if input & INPUT_CLEAR != 0 {
-            self.RemoveAllBullets(1);
+        if self.gameManager.gameOver {
+            return;
         }
+        self.player.input = input;
+        self.gameManager.gameplayFrameCounter += 1;
+        self.Player_OnUpdate();
         self.EnemyManager_OnUpdate();
         self.BulletManager_OnUpdate();
+        self.ItemManager_OnUpdate();
         self.frameCounter = self.frameCounter.wrapping_add(1);
     }
 }

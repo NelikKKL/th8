@@ -40,11 +40,22 @@
       <option value="0">Easy</option><option value="1" selected>Normal</option>
       <option value="2">Hard</option><option value="3">Lunatic</option><option value="4">Extra</option>
     </select>
+    <select id="team" aria-label="Команда">
+      <option value="0">Reimu &amp; Yukari</option><option value="1">Marisa &amp; Alice</option>
+      <option value="2">Sakuya &amp; Remilia</option><option value="3">Youmu &amp; Yuyuko</option>
+      <option value="4">Reimu</option><option value="5">Yukari</option><option value="6">Marisa</option>
+      <option value="7">Alice</option><option value="8">Sakuya</option><option value="9">Remilia</option>
+      <option value="10">Youmu</option><option value="11">Yuyuko</option>
+    </select>
     <button id="start">Запустить</button>
     <button id="pause">Пауза</button>
   </p>
-  <p>Стрелки: движение. Shift: фокус. Z: стрельба. X: убрать пули. На телефоне тяните по полю.</p>
-  <p><label><input id="autofire" type="checkbox" checked> Стрелять постоянно</label></p>
+  <p>Стрелки: движение. Shift: фокус. Z: стрельба. X: бомба. На телефоне тяните по полю.</p>
+  <p>
+    <label><input id="autofire" type="checkbox" checked> Стрелять постоянно</label>
+    <label><input id="focus" type="checkbox"> Фокус</label>
+    <button id="bomb">Бомба</button>
+  </p>
   <canvas id="game" width="640" height="480" tabindex="0"></canvas>
   <p id="stageStatus"></p>
 </section>

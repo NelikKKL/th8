@@ -5,6 +5,7 @@ import { setStage } from "./stage.js";
 
 const { instance } = await WebAssembly.instantiateStreaming(fetch("th08.wasm"), {});
 const th08 = instance.exports;
+th08.th08_init();
 
 // Views are recreated on every use: wasm memory can grow and detach old ones.
 const output = (length) => new Uint8Array(th08.memory.buffer, th08.th08_output_ptr() >>> 0, length).slice();

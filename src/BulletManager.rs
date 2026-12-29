@@ -5,6 +5,7 @@ use crate::th08::{DrawList, Globals, SetAndExecuteScriptIdx, ANM_FILE_SLOT_BULLE
 use crate::AnmManager::{AnmLoaded, AnmVm};
 use crate::Float3::Float3;
 use crate::Global::AddNormalizeAngle;
+use crate::ItemManager::{ITEM_POINT_STAR, ITEM_STATE_AUTOCOLLECT};
 use crate::Supervisor::{framerateMultiplier, ZunTimer};
 use crate::ZunColor::{COLOR_A, COLOR_WHITE};
 use crate::ZunMath::{VectorAngle, ZUN_PI};
@@ -731,12 +732,16 @@ impl Globals {
         Some(slot)
     }
 
+    /// Mode 4 only starts the despawn animation; other modes turn the bullets
+    /// into items, with the mode as item state.
     pub fn RemoveAllBullets(&mut self, mode: i32) {
+        let mut cancelled = Vec::new();
         for bullet in &mut self.bulletManager.bullets {
             if bullet.state == BULLET_STATE_UNUSED || bullet.state == BULLET_STATE_DESPAWNING {
                 continue;
             }
             if mode != 4 {
+                cancelled.push(bullet.position);
                 *bullet = Bullet::default();
             } else {
                 bullet.state = BULLET_STATE_DESPAWNING;
@@ -746,19 +751,28 @@ impl Globals {
             if !laser.inUse || (laser.flags & 4 != 0 && mode != 4) {
                 continue;
             }
+            if mode != 4 && laser.state < LASER_STATE_DESPAWNING {
+                AlongLaser(laser, &mut cancelled);
+            }
             laser.Cancel();
             laser.hitboxEndDelay = 0;
+        }
+        for position in cancelled {
+            self.SpawnItem(position, ITEM_POINT_STAR, mode);
         }
         self.bulletManager.spawnSuppressionFrames = 10;
     }
 
+    /// Turns everything into point stars and returns the bonus.
     pub fn DespawnBullets(&mut self, maxScore: i32) -> i32 {
         let mut totalScore: i32 = 0;
         let mut score: i32 = 2000;
+        let mut cancelled = Vec::new();
         for bullet in &mut self.bulletManager.bullets {
             if bullet.state == BULLET_STATE_UNUSED {
                 continue;
             }
+            cancelled.push(bullet.position);
             totalScore = totalScore.wrapping_add(score);
             score = (score + 20).min(maxScore);
             bullet.state = BULLET_STATE_DESPAWNING;
@@ -767,8 +781,15 @@ impl Globals {
             if !laser.inUse {
                 continue;
             }
+            if laser.state < LASER_STATE_DESPAWNING {
+                cancelled.push(laser.position);
+                AlongLaser(laser, &mut cancelled);
+            }
             laser.Cancel();
             laser.hitboxEndDelay = 0;
+        }
+        for position in cancelled {
+            self.SpawnItem(position, ITEM_POINT_STAR, ITEM_STATE_AUTOCOLLECT);
         }
         self.bulletManager.spawnSuppressionFrames = 10;
         totalScore
@@ -921,25 +942,47 @@ impl Globals {
         }
 
         if !bullet.collisionDisabled {
-            let mut lethal = true;
-            if !bullet.isGrazed && bullet.activeTimer.current >= 16 {
-                if self.player.CheckGrazeCollision(&bullet.position, &bullet.sprites.collisionSize) {
-                    bullet.isGrazed = true;
-                    self.player.grazes += 1;
-                } else {
-                    lethal = false;
-                }
-            }
-            if lethal && self.player.CheckBulletCollision(&bullet.position, &bullet.sprites.collisionSize) {
-                bullet.state = BULLET_STATE_DESPAWNING;
-            }
+            self.CollideBullet(slot);
         }
 
+        let bullet = &mut self.bulletManager.bullets[slot];
         if bullet.sprites.bulletVm.currentInstruction.is_some() {
             self.anmManager
                 .ExecuteScript(&mut self.anmFiles[ANM_FILE_SLOT_BULLET_AND_EFFECT], &mut bullet.sprites.bulletVm);
         }
         self.FinishBullet(slot);
+    }
+
+    /// Graze, hit and cancel checks of a fired bullet.
+    fn CollideBullet(&mut self, slot: usize) {
+        let bullet = &self.bulletManager.bullets[slot];
+        let position = bullet.position;
+        let size = bullet.sprites.collisionSize;
+        let immune = bullet.transformFlags & BULLET_TRANSFORM_CANCEL_IMMUNE != 0;
+        let mut isGrazed = bullet.isGrazed;
+        let young = bullet.activeTimer.current < 16;
+
+        let result = if !isGrazed && !young {
+            match self.CheckGrazeCollision(&position, &size) {
+                1 => {
+                    isGrazed = true;
+                    self.CheckBulletCollision(&position, &size)
+                }
+                other => other,
+            }
+        } else {
+            self.CheckBulletCollision(&position, &size)
+        };
+
+        self.bulletManager.bullets[slot].isGrazed = isGrazed;
+        if result == 0 || (result == 2 && immune) {
+            return;
+        }
+        self.bulletManager.bullets[slot].state = BULLET_STATE_DESPAWNING;
+        if result == 2 && self.player.bulletCancelItemType >= 0 {
+            let itemType = self.player.bulletCancelItemType;
+            self.SpawnItem(position, itemType, ITEM_STATE_AUTOCOLLECT);
+        }
     }
 
     /// The `updateTimers:` label.
@@ -993,7 +1036,7 @@ impl Globals {
                 size.x = width / 2.0;
             }
             if laser.timer.current >= laser.hitboxStartTime {
-                self.player.CalcLaserHitbox(center, size, laser.position, laser.angle);
+                self.CalcLaserHitbox(center, size, laser.position, laser.angle, false);
             }
             if laser.timer.current >= laser.startTime {
                 laser.timer.SetCurrent(0);
@@ -1002,7 +1045,8 @@ impl Globals {
             }
         }
         if laser.state == LASER_STATE_ACTIVE {
-            self.player.CalcLaserHitbox(center, size, laser.position, laser.angle);
+            let graze = laser.timer.current % 20 == 0;
+            self.CalcLaserHitbox(center, size, laser.position, laser.angle, graze);
             if laser.timer.current >= laser.duration {
                 laser.timer.SetCurrent(0);
                 laser.state = LASER_STATE_DESPAWNING;
@@ -1021,7 +1065,7 @@ impl Globals {
                 size.x = width / 2.0;
             }
             if laser.timer.current < laser.hitboxEndDelay {
-                self.player.CalcLaserHitbox(center, size, laser.position, laser.angle);
+                self.CalcLaserHitbox(center, size, laser.position, laser.angle, false);
             }
             if laser.timer.current >= laser.despawnDuration {
                 laser.inUse = false;
@@ -1093,6 +1137,19 @@ impl Globals {
             vm.rotation.z = AddNormalizeAngle(ZUN_PI / 2.0 + bullet.angle, 0.0);
         }
         self.DrawVm(list, vm);
+    }
+}
+
+/// A position every 32 pixels of a laser, for cancel items.
+fn AlongLaser(laser: &Laser, positions: &mut Vec<Float3>) {
+    let (sine, cosine) = laser.angle.sin_cos();
+    let mut radius = laser.startOffset;
+    for _ in 0..64 {
+        if laser.endOffset <= radius {
+            break;
+        }
+        positions.push(Float3::new(cosine * radius + laser.position.x, sine * radius + laser.position.y, 0.0));
+        radius += 32.0;
     }
 }
 
