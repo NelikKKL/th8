@@ -148,6 +148,8 @@ pub struct Enemy {
     pub playerShotHitAccumulator: i32,
     pub powerOrPointItemDropCount: i32,
     pub pointItemDropCount: i32,
+    /// Position in the parent's attachment chain.
+    pub attachSequence: u32,
 
     pub active: bool,
     pub boss: bool,
@@ -340,6 +342,7 @@ pub struct EnemyManager {
     pub opcode163Value: i32,
     pub enemyDropCounter: u32,
     pub enemyDropScheduleIndex: usize,
+    pub attachCounter: u32,
 }
 
 impl EnemyManager {
@@ -350,6 +353,18 @@ impl EnemyManager {
         self.bosses = [None; 8];
         self.timelines = vec![EclTimeline::default(); 16];
         self.timelineEventSlots = [-1; 4];
+    }
+
+    /// (attach sequence, slot) of every child that is in its slot.
+    pub fn ChildrenOf(&self, parent: usize) -> Vec<(u32, usize)> {
+        self.enemies
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, enemy)| match enemy {
+                Some(enemy) if enemy.parentEnemy == Some(parent) => Some((enemy.attachSequence, slot)),
+                _ => None,
+            })
+            .collect()
     }
 
     pub fn CountChildren(&self, parent: usize) -> i32 {

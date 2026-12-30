@@ -4,6 +4,7 @@
 pub mod AnmManager;
 pub mod BulletManager;
 pub mod EclDependencies;
+pub mod EclExIns;
 pub mod EclManager;
 pub mod EclOperands;
 pub mod EclRun;
@@ -15,6 +16,7 @@ pub mod GameManager;
 pub mod Global;
 pub mod ItemManager;
 pub mod Player;
+pub mod PlayerBomb;
 pub mod Supervisor;
 pub mod ZunBool;
 pub mod ZunColor;

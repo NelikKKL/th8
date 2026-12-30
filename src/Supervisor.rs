@@ -34,6 +34,9 @@ impl ZunTimer {
         self.previous = self.current;
         self.current = self.current.wrapping_add(value);
     }
+    pub fn JustReached(&self, value: i32) -> bool {
+        self.current != self.previous && self.current == value
+    }
     pub fn IsPeriodic(&self, interval: i32) -> bool {
         self.current != self.previous && self.current % interval == 0
     }

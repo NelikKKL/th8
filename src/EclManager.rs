@@ -53,6 +53,9 @@ pub struct EnemyEclContext {
     pub interpolationSlots: [EnemyEclInterpolationSlot; 8],
     pub childContextSlot: i32,
     pub subId: i16,
+    /// Index into g_EclExInsn and the offset of the instruction that set it.
+    pub perFrameCallback: Option<i32>,
+    pub perFrameInstruction: usize,
 }
 
 impl EnemyEclContext {

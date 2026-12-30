@@ -145,6 +145,14 @@ pub struct AnmVm {
 }
 
 impl AnmVm {
+    pub fn StartColor1AlphaInterpolation(&mut self, duration: i32, mode: u8, initial: u8, last: u8) {
+        self.interpCurrentTimers[AnmInterp_Alpha1].SetCurrent(0);
+        self.interpEndTimers[AnmInterp_Alpha1].SetCurrent(duration);
+        self.interpModes[AnmInterp_Alpha1] = mode;
+        self.color1Initial.Set(COLOR_A, initial);
+        self.color1Final.Set(COLOR_A, last);
+    }
+
     /// AnmVmBase::Initialize: clears the base part only; pos and later fields stay.
     pub fn Initialize(&mut self) {
         let old = *self;

@@ -90,6 +90,9 @@ pub struct Globals {
     /// ECL features that were reached but are not ported: (opcode, argument).
     pub unported: std::collections::BTreeSet<(i16, i32)>,
     pub frameCounter: u32,
+    /// Slow motion: run one logic frame out of this many (0 and 1 are normal).
+    pub framerateDivisor: u32,
+    pub slowFrame: u32,
 }
 
 /// AnmLoaded::SetAndExecuteScriptIdx, with the file chosen by index.
@@ -195,8 +198,10 @@ impl Globals {
 
     pub fn Draw(&mut self, list: &mut DrawList) {
         list.Clear();
+        self.DrawBombBackground(list);
         self.EnemyManager_OnDraw(list);
         self.Player_OnDrawHighPrio(list);
+        self.DrawBomb(list);
         self.DrawShots(list, PLAYER_SHOT_HIT);
         self.ItemManager_OnDraw(list);
         self.BulletManager_OnDraw(list);
@@ -214,6 +219,12 @@ impl Globals {
     pub fn Frame(&mut self, input: u32) {
         if self.gameManager.gameOver {
             return;
+        }
+        if self.framerateDivisor > 1 {
+            self.slowFrame = self.slowFrame.wrapping_add(1);
+            if self.slowFrame % self.framerateDivisor != 0 {
+                return;
+            }
         }
         self.player.input = input;
         self.gameManager.gameplayFrameCounter += 1;

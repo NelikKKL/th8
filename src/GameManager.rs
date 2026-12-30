@@ -45,6 +45,8 @@ pub struct GameManager {
     pub youkaiGaugeYoukaiTintThreshold: i32,
     pub deaths: i32,
     pub gameplayFrameCounter: i32,
+    /// Set by the boss scripts to stop bullets, timers and the player.
+    pub scriptedUpdateFreeze: bool,
     /// showRetryMenu in the original: the last life is gone.
     pub gameOver: bool,
 }

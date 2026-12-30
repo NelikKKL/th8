@@ -4,6 +4,7 @@ use crate::th08::{DrawList, Globals};
 use crate::EnemyManager::{Enemy, MAX_ENEMIES};
 use crate::Float3::Float3;
 use crate::ItemManager::{ITEM_STATE_AUTOCOLLECT, ITEM_TIME};
+use crate::Player::PLAYER_STATE_ALIVE;
 use crate::ZunColor::{COLOR_A, COLOR_B, COLOR_G, COLOR_R};
 
 fn UpdateWorldPosition(enemy: &mut Enemy) {
@@ -46,7 +47,8 @@ impl Globals {
             self.ProcessDeath(enemy);
         } else {
             self.enemyManager.activeEnemyCount += 1;
-            if enemy.forcePause {
+            let stopped = self.player.bombState.isInUse || self.player.playerState != PLAYER_STATE_ALIVE;
+            if (enemy.pauseTimer && stopped) || enemy.forcePause {
                 enemy.bossTimer.Decrement(1);
             } else {
                 if !self.RunEnemyScripts(enemy) {
@@ -64,7 +66,9 @@ impl Globals {
         }
 
         self.UpdateDamageFlash(enemy, damageOccurred);
-        enemy.bossTimer.Tick();
+        if !self.gameManager.scriptedUpdateFreeze {
+            enemy.bossTimer.Tick();
+        }
         if enemy.damageReductionTimer > 0 {
             enemy.damageReductionTimer -= 1;
         }

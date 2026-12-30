@@ -31,6 +31,7 @@ pub const BULLET_TRANSFORM_SET_CULL_DELAY: u32 = 0x2000;
 pub const BULLET_TRANSFORM_SET_SPRITE: u32 = 0x4000;
 pub const BULLET_TRANSFORM_WAIT: u32 = 0x20000;
 pub const BULLET_TRANSFORM_DESPAWN: u32 = 0x40000;
+pub const BULLET_TRANSFORM_ECL_EX_TRIGGER_MARKER: u32 = 0x100000;
 pub const BULLET_TRANSFORM_WRAP_X: u32 = 0x400000;
 pub const BULLET_TRANSFORM_WRAP_Y: u32 = 0x800000;
 pub const BULLET_TRANSFORM_SPAWN_CHILD_PATTERN: u32 = 0x1000000;
@@ -157,6 +158,8 @@ pub struct Bullet {
     pub transforms: [BulletTransformRecord; 18],
     pub exStates: [BulletExState; 7],
     pub collisionDisabled: bool,
+    pub zoneTransitionCooldownFrames: i32,
+    pub baseSpriteIndex: i32,
 }
 
 impl Bullet {
@@ -606,6 +609,7 @@ impl Globals {
         bullet.SetVelocity(angle, speed);
         bullet.color = d.color;
         bullet.cancelledDuringSpawn = false;
+        bullet.zoneTransitionCooldownFrames = 0;
         bullet.offscreenCullDelayFrames = 0;
         bullet.sprites.bulletVm = template.bulletVm;
         bullet.sprites.despawnVm = template.despawnVm;
@@ -919,7 +923,9 @@ impl Globals {
         if bullet.offscreenCullDelayFrames != 0 {
             bullet.offscreenCullDelayFrames -= 1;
         }
-        bullet.position += bullet.velocity;
+        if !self.gameManager.scriptedUpdateFreeze {
+            bullet.position += bullet.velocity;
+        }
 
         if bullet.offscreenCullDelayFrames == 0 {
             if !self.gameManager.IsWithinPlayfield(bullet.position.x, bullet.position.y, size.x, size.y) {

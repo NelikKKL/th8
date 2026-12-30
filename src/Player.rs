@@ -1,12 +1,11 @@
 //! Player movement, options, shots, collisions and death (Player.cpp).
-//!
-//! NOT ported: the bombs of PlayerBomb.cpp. The bomb here is a placeholder that
-//! clears bullets and grants invulnerability. Effects and sounds are missing.
+//! Bombs are in PlayerBomb.rs. Effects and sounds are missing.
 
 use crate::th08::{DrawList, Globals, SetAndExecuteScriptIdx, ANM_FILE_SLOT_PLAYER};
 use crate::AnmManager::AnmVm;
 use crate::Float3::{Float2, Float3};
 use crate::Global::{AddNormalizeAngle, Rotate};
+use crate::PlayerBomb::PlayerBombState;
 use crate::ItemManager::{
     ITEM_BOMB, ITEM_POWER_BIG, ITEM_POWER_FULL, ITEM_POWER_SMALL, ITEM_STATE_DEATH_DROP_SPREAD,
     ITEM_STATE_TIME_RISING, ITEM_TIME, ITEM_TIME_APEX_AUTOCOLLECT_REQUEST,
@@ -280,9 +279,7 @@ pub struct Player {
     pub horizontalSpeedMultiplier: f32,
     pub verticalSpeedMultiplier: f32,
     pub optionStates: [PlayerOptionState; 4],
-    /// Placeholder for PlayerBombState.
-    pub bombActive: bool,
-    pub bombTimer: i32,
+    pub bombState: PlayerBombState,
     pub damageRegions: Vec<PlayerCollisionRegion>,
     pub cancelRegions: Vec<PlayerCollisionRegion>,
     pub shots: Vec<PlayerShot>,
@@ -330,6 +327,7 @@ impl Player {
         self.playerState = PLAYER_STATE_SPAWNING;
         self.timer.SetCurrent(120);
         self.shots = vec![PlayerShot::default(); 128];
+        self.bombState.Initialize();
         self.shotTimer.SetCurrent(-1);
         self.baseShotAngle = -ZUN_PI / 2.0;
         self.verticalSpeedMultiplier = 1.0;
@@ -410,27 +408,38 @@ impl Player {
             && (self.position.y - position.y).abs() <= self.itemCollectionHalfSize.y + size.y / 2.0
     }
 
-    pub fn CreateRectCancelRegion(&mut self, center: Float3, width: f32, height: f32, value: i32, lifetime: i32) {
-        if let Some(region) = self.cancelRegions.iter_mut().find(|region| !region.active) {
-            region.Reset();
-            region.active = true;
-            region.center = Float2 { x: center.x, y: center.y };
-            region.size = Float2 { x: width, y: height };
-            region.lifetime = lifetime;
-            region.collisionValue = value;
-        }
+    pub fn CreateRectCancelRegion(&mut self, center: Float3, width: f32, height: f32, value: i32, lifetime: i32) -> usize {
+        let (index, region) = FreeRegion(&mut self.cancelRegions, center);
+        region.size = Float2 { x: width, y: height };
+        region.lifetime = lifetime;
+        region.collisionValue = value;
+        index
     }
 
-    pub fn CreateRectDamageRegion(&mut self, center: Float3, width: f32, height: f32, damage: i32, lifetime: i32) {
-        if let Some(region) = self.damageRegions.iter_mut().find(|region| !region.active) {
-            region.Reset();
-            region.active = true;
-            region.mode = 1;
-            region.center = Float2 { x: center.x, y: center.y };
-            region.size = Float2 { x: width, y: height };
-            region.lifetime = lifetime;
-            region.damage = damage;
-        }
+    pub fn CreateCircleCancelRegion(&mut self, center: Float3, radius: f32, growth: f32, lifetime: i32, value: i32) -> usize {
+        let (index, region) = FreeRegion(&mut self.cancelRegions, center);
+        region.radius = radius;
+        region.radiusGrowth = growth;
+        region.lifetime = lifetime;
+        region.collisionValue = value;
+        index
+    }
+
+    pub fn CreateRectDamageRegion(&mut self, center: Float3, width: f32, height: f32, damage: i32, lifetime: i32) -> usize {
+        let (index, region) = FreeRegion(&mut self.damageRegions, center);
+        region.size = Float2 { x: width, y: height };
+        region.lifetime = lifetime;
+        region.damage = damage;
+        index
+    }
+
+    pub fn CreateCircleDamageRegion(&mut self, center: Float3, radius: f32, growth: f32, damage: i32, lifetime: i32) -> usize {
+        let (index, region) = FreeRegion(&mut self.damageRegions, center);
+        region.radius = radius;
+        region.radiusGrowth = growth;
+        region.lifetime = lifetime;
+        region.damage = damage;
+        index
     }
 
     pub fn UpdateCollisionRegions(&mut self) {
@@ -454,6 +463,17 @@ impl Player {
     }
 }
 
+/// The first inactive region, or the last one if all are in use. The list is
+/// filled by Player::Initialize.
+fn FreeRegion(regions: &mut [PlayerCollisionRegion], center: Float3) -> (usize, &mut PlayerCollisionRegion) {
+    let index = regions.iter().position(|region| !region.active).unwrap_or(regions.len() - 1);
+    let region = &mut regions[index];
+    region.Reset();
+    region.active = true;
+    region.center = Float2 { x: center.x, y: center.y };
+    (index, region)
+}
+
 fn HalfSize(size: f32) -> Float3 {
     Float3::new(size / 2.0, size / 2.0, 5.0)
 }
@@ -461,7 +481,7 @@ fn HalfSize(size: f32) -> Float3 {
 impl Globals {
     /// The youkai gauge cannot be moved during a bomb unless forced.
     pub fn AddToYoukaiGauge(&mut self, amount: i32, forceUpdate: bool) {
-        if self.player.bombActive && !forceUpdate {
+        if self.player.bombState.isInUse && !forceUpdate {
             return;
         }
         self.gameManager.AddToYoukaiGauge(amount);
@@ -533,7 +553,7 @@ impl Globals {
     }
 
     pub fn AwardGraze(&mut self, position: Float3, suppressExtraItems: bool) {
-        if !self.player.bombActive {
+        if !self.player.bombState.isInUse {
             let gaugeGain = if self.gameManager.GaugeIsExtremelyHuman() {
                 3
             } else if self.gameManager.GaugeIsModeratelyHuman() {
@@ -574,6 +594,7 @@ impl Globals {
     }
 
     pub fn Die(&mut self) {
+        self.gameManager.scriptedUpdateFreeze = false;
         self.player.playerState = PLAYER_STATE_DYING;
         self.player.timer.SetCurrent(0);
         self.player.hits += 1;
@@ -606,6 +627,9 @@ impl Globals {
 
     /// Player::OnUpdate.
     pub fn Player_OnUpdate(&mut self) {
+        if self.gameManager.scriptedUpdateFreeze {
+            return;
+        }
         self.player.UpdateCollisionRegions();
         self.UpdateBombState();
         if self.player.playerState == PLAYER_STATE_DYING {
@@ -628,42 +652,6 @@ impl Globals {
         if self.gameManager.GaugeIsExtremelyHuman() || self.gameManager.GaugeIsExtremelyYoukai() {
             self.gameManager.AddScore(100);
         }
-    }
-
-    /// Placeholder for PlayerBomb.cpp.
-    fn UpdateBombState(&mut self) {
-        if self.player.bombInputLockFrames != 0 {
-            self.player.bombInputLockFrames -= 1;
-        }
-        if self.player.bombActive {
-            self.player.bombTimer += 1;
-            if self.player.bombTimer >= 180 {
-                self.player.bombActive = false;
-                self.player.itemTimeOrbMode = 0;
-            }
-            return;
-        }
-        if self.player.input & TH_BUTTON_BOMB == 0
-            || self.player.deathbombWindowFrames == 0
-            || self.gameManager.bombsRemaining <= 0
-            || self.player.bombInputLockFrames != 0
-        {
-            return;
-        }
-        let deathbomb = self.player.playerState == PLAYER_STATE_DYING && self.player.deathbombPending;
-        let cost = if deathbomb { self.gameManager.bombsRemaining.min(2) } else { 1 };
-        self.gameManager.bombsRemaining -= cost;
-        self.player.bombActive = true;
-        self.player.bombTimer = 0;
-        self.player.bombInputLockFrames = 30;
-        self.player.itemTimeOrbMode = 1;
-        self.player.deathbombPending = false;
-        self.player.playerState = PLAYER_STATE_INVULNERABLE;
-        self.player.timer.SetCurrent(240);
-        self.player.mainVm.flag17 = false;
-        self.player.deathbombWindowFrames = self.player.primaryShtFile.deathbombWindowFrames;
-        self.gameManager.DecreaseSubrank(200);
-        self.RemoveAllBullets(1);
     }
 
     /// True once the player has respawned at the bottom.
@@ -933,7 +921,7 @@ impl Globals {
             self.StartShooting();
         }
 
-        if self.player.focusTransitionFrames >= 30 && !self.player.bombActive {
+        if self.player.focusTransitionFrames >= 30 && !self.player.bombState.isInUse {
             self.UpdateGaugeDrift();
         }
 
@@ -1080,7 +1068,7 @@ impl Globals {
                 if initializing {
                     self.SetOptionScript(option, 29);
                 }
-                if !self.player.bombActive {
+                if !self.player.bombState.isInUse {
                     option.position = self.player.position;
                     option.position.y -= 32.0;
                 }
@@ -1315,7 +1303,7 @@ impl Globals {
         // SpawnPersistentShot: one live shot per timeline.
         if entry.spawnCallback == 4 {
             let index = usize::try_from(entry.fireFrame).unwrap_or(0).min(2);
-            if self.player.bombActive {
+            if self.player.bombState.isInUse {
                 return false;
             }
             if let Some(live) = self.player.timelines[index].instruction {
@@ -1341,7 +1329,7 @@ impl Globals {
         }
 
         let due = entry.fireInterval > 0 && value % i32::from(entry.fireInterval) == i32::from(entry.fireFrame);
-        let suppressedByBomb = matches!(entry.spawnCallback, 2 | 3 | 8) && self.player.bombActive;
+        let suppressedByBomb = matches!(entry.spawnCallback, 2 | 3 | 8) && self.player.bombState.isInUse;
         if !due || suppressedByBomb {
             return false;
         }
@@ -1464,7 +1452,7 @@ impl Globals {
         if self.player.timelines[index].instruction != Some(slot) && shot.vm.stopped {
             shot.vm.pendingInterrupt = 1;
         }
-        if self.player.bombActive && self.player.timelines[index].timer.current > 20 {
+        if self.player.bombState.isInUse && self.player.timelines[index].timer.current > 20 {
             self.player.timelines[index].timer.SetCurrent(20);
         }
         if self.player.timelines[index].timer.current <= 0 {
@@ -1495,7 +1483,7 @@ impl Globals {
         if self.player.timelines[index].instruction != Some(slot)
             || self.player.shotTimer.current < 0
             || self.player.playerState == PLAYER_STATE_DYING
-            || self.player.bombActive
+            || self.player.bombState.isInUse
         {
             shot.vm.pendingInterrupt = 1;
             self.player.timelines[index].instruction = None;
@@ -1584,7 +1572,7 @@ impl Globals {
                 continue;
             }
             let own = i32::from(shot.damage);
-            damage += if self.player.bombActive { (own / 5).max(1) } else { own };
+            damage += if self.player.bombState.isInUse { (own / 5).max(1) } else { own };
 
             let threshold = self.player.damageAccumulatorThreshold.max(1);
             while *hitAccumulator >= threshold {

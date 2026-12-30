@@ -1,6 +1,6 @@
 //! EclManager::RunEcl (EclRun.cpp, EclRunLow.inl, EclRunHigh.inl).
-//! Opcodes that need unported systems (effects, items, sounds, GUI) do nothing;
-//! ex instructions and trails are recorded in `Globals::unported`.
+//! Opcodes that need unported systems (effects, sounds, GUI) do nothing;
+//! trails are recorded in `Globals::unported`.
 
 use crate::th08::{Globals, ANM_FILE_SLOT_ENEMY_COMMON, ANM_FILE_SLOT_ENEMY_STAGE};
 use crate::EclDependencies::AnmBank;
@@ -133,6 +133,10 @@ impl Globals {
         }
 
         if enemy.life > 0 {
+            if let Some(index) = enemy.activeEclContext.perFrameCallback {
+                let offset = enemy.activeEclContext.perFrameInstruction;
+                self.CallExInstruction(index, enemy, offset);
+            }
             self.RunInterpolationSlots(enemy);
         }
         enemy.activeEclContext.currentInstr = instruction;
@@ -190,7 +194,10 @@ impl Globals {
         };
         let youkai = self.player.IsYoukai();
         let parent = enemy.enemyIndex;
+        self.enemyManager.attachCounter = self.enemyManager.attachCounter.wrapping_add(1);
+        let sequence = self.enemyManager.attachCounter;
         if let Some(Some(child)) = self.enemyManager.enemies.get_mut(slot) {
+            child.attachSequence = sequence;
             child.linkedChild = true;
             child.collision = false;
             child.parentEnemy = Some(parent);
@@ -903,11 +910,14 @@ impl Globals {
                 }
             }
             // Ex instructions (EclExIns.cpp)
-            136 | 137 => {
+            136 => {
                 let index = int!(0);
-                if index >= 0 {
-                    g.unported.insert((ins.opcode, index));
-                }
+                g.CallExInstruction(index, enemy, ins.offset);
+            }
+            137 => {
+                let index = int!(0);
+                enemy.activeEclContext.perFrameCallback = (0..32).contains(&index).then_some(index);
+                enemy.activeEclContext.perFrameInstruction = ins.offset;
             }
             138 => {
                 enemy.deathAnm1 = byte!(0) as i8;
