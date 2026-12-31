@@ -8,6 +8,8 @@
 предпросмотр уровня: волны врагов и пули по настоящим ECL-скриптам.
 
 Игрок, выстрелы, опции, бомбы, смерть и предметы перенесены и берут данные из `.sht` и `.anm`.
+Диалоги и названия спеллкарт читаются из вашего `th08.dat`; после босса загружается следующий этап.
+Текст интерфейса рисует браузер своим шрифтом.
 В репозитории только код, ассетов нет.
 
 ## Правила переноса
@@ -24,20 +26,21 @@
 | pbg/Lzss, pbg/PbgArchive, pbg/PbgFile | перенесены |
 | pbg/PbgMemory | не нужен в Rust |
 | AnmManager | частично: загрузка ANM, ExecuteScript, 2D-отрисовка. Нет 3D, текста, поверхностей, внешних текстур |
-| EclManager, EclRun, EclOperands, EclDependencies | перенесены без эффектов, звука и диалогов |
+| EclManager, EclRun, EclOperands, EclDependencies | перенесены без эффектов и звука |
 | EclExIns | перенесён; чисто визуальные инструкции пустые |
 | EnemyManager, EnemyManagerUpdate, EnemyTimeline | частично: нет эффектов, маркеров боссов, шлейфов |
 | BulletManager | частично: нет звука |
 | Player | перенесён без эффектов и звука |
 | PlayerBomb | перенесён без эффектов и тряски; тонировка и вспышки упрощены |
 | ItemManager | перенесён без всплывающих очков и звука |
-| GameManager | частично: ресурсы, ранг, гейдж, счёт |
+| GameManager | частично: ресурсы, ранг, гейдж, счёт, порядок этапов |
+| Gui | диалоги, портреты, названия спеллкарт, полоска босса, боковая панель, итоги этапа. Нет музыки, часов ночи, концовок, бонуса за захват спеллкарты |
 | Supervisor | только ZunTimer |
 | Global | частично: Chain, FileSystem, Rng, углы |
 | utils, Float3, ZunMath, ZunColor, ZunResult, ZunBool, inttypes | перенесены (нужное подмножество) |
 | main | заменён веб-точкой входа |
 | th08 | здесь `Globals`: все `g_*` в одной структуре, плюс `DrawList` |
-| EffectManager, Background, Spellcard, Gui, AsciiManager, TitleScreen, ResultScreen, звук, реплеи и прочее | не начаты |
+| EffectManager, Background, Spellcard, AsciiManager, TitleScreen, ResultScreen, звук, реплеи и прочее | не начаты |
 
 Частота кадров фиксирована, `framerateMultiplier` всегда 1. Совпадение с оригиналом кадр в кадр
 (реплеи) не проверялось. `UpdatePersistentShot` перенесён буквально, и по коду неясно, виден ли

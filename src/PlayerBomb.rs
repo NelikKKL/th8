@@ -160,6 +160,7 @@ impl Globals {
             || self.player.deathbombWindowFrames == 0
             || self.gameManager.bombsRemaining <= 0
             || self.player.bombInputLockFrames != 0
+            || self.gui.IsDialoguePresent()
         {
             self.player.itemTimeOrbMode = 0;
             return;

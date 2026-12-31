@@ -7,6 +7,7 @@ const gl = canvas.getContext("webgl2", { alpha: false });
 let th08 = null;
 let running = false;
 let paused = false;
+let generation = 0;
 const textures = new Map();
 
 function shader(type, source) {
@@ -63,7 +64,7 @@ const output = () =>
 function loadTextures() {
   textures.forEach((texture) => gl.deleteTexture(texture));
   textures.clear();
-  for (let file = 0; file < 3; file++) {
+  for (let file = 0; file < 8; file++) {
     for (let index = 0; index < th08.th08_stage_file_texture_count(file); index++) {
       const size = th08.th08_stage_texture(file, index) >>> 0;
       const width = size >>> 16;
@@ -97,6 +98,7 @@ function start() {
     return;
   }
   loadTextures();
+  generation = th08.th08_stage_info(16);
   canvas.focus();
 }
 
@@ -123,33 +125,64 @@ function draw() {
   }
 }
 
+const hud = $("hud").getContext("2d");
+const decoder = new TextDecoder("shift_jis");
+
+// Text comes from Rust because dialogue and names live in the user's files.
+function drawText() {
+  const length = th08.th08_stage_text();
+  const bytes = new Uint8Array(th08.memory.buffer, th08.th08_output_ptr() >>> 0, length).slice();
+  const view = new DataView(bytes.buffer);
+  hud.clearRect(0, 0, 640, 480);
+  hud.textBaseline = "middle";
+  hud.shadowColor = "#000";
+  hud.shadowOffsetX = 1;
+  hud.shadowOffsetY = 1;
+  let offset = 4;
+  for (let n = view.getUint32(0, true); n > 0; n--) {
+    const x = view.getFloat32(offset, true);
+    const y = view.getFloat32(offset + 4, true);
+    const size = view.getFloat32(offset + 8, true);
+    const color = view.getUint32(offset + 12, true);
+    const align = view.getUint32(offset + 16, true);
+    const textLength = view.getUint32(offset + 20, true);
+    offset += 24;
+    hud.font = `${size}px "MS Gothic", "Noto Sans JP", sans-serif`;
+    hud.fillStyle = `#${color.toString(16).padStart(6, "0")}`;
+    hud.textAlign = ["left", "right", "center"][align] ?? "left";
+    hud.fillText(decoder.decode(bytes.subarray(offset, offset + textLength)), x, y);
+    offset += textLength;
+  }
+}
+
 let statusAge = 0;
 function showStatus() {
-  if (++statusAge < 15) return;
+  if (++statusAge < 30) return;
   statusAge = 0;
   const info = (i) => th08.th08_stage_info(i);
-  let text =
-    `Жизни ${info(7)}, бомбы ${info(8)}, сила ${info(9)}, очки ${info(10) * 10}, ` +
-    `гейдж ${(info(12) / 100).toFixed(0)}%, time ${info(11)}, graze ${info(4)}, ` +
-    `смертей ${info(3)}. Кадр ${info(0)}, врагов ${info(1)}, пуль ${info(2)}`;
+  let text = `${$("stage").options[info(18)].text}, кадр ${info(0)}, врагов ${info(1)}, пуль ${info(2)}, смертей ${info(3)}`;
   if (info(5) >= 0) text += `, жизнь босса ${info(5)}`;
-  if (info(6) >= 0) text += `, spell ${info(6)}`;
-  if (info(13)) text += ". GAME OVER";
   if (th08.th08_stage_unported() > 0) text += `. Не перенесено (opcode:номер): ${output()}`;
   $("stageStatus").textContent = text;
 }
 
 // TH_BUTTON_* bits.
 const keys = {
-  KeyZ: 0x1, KeyX: 0x2, ShiftLeft: 0x4, ShiftRight: 0x4,
+  KeyZ: 0x1, KeyX: 0x2, ShiftLeft: 0x4, ShiftRight: 0x4, ControlLeft: 0x100, ControlRight: 0x100,
   ArrowUp: 0x10, ArrowDown: 0x20, ArrowLeft: 0x40, ArrowRight: 0x80,
 };
 let bombFrames = 0;
 $("bomb").addEventListener("click", () => (bombFrames = 3));
 
+// Button states queued by taps, one per frame.
+const pulses = [];
+
 function input() {
   let bits = held;
-  if ($("autofire").checked) bits |= 0x1;
+  const dialogue = th08.th08_stage_info(15) !== 0;
+  // Autofire would hide the button presses that advance the dialogue.
+  if ($("autofire").checked && !dialogue) bits |= 0x1;
+  if (pulses.length) bits |= pulses.shift();
   if ($("focus").checked) bits |= 0x4;
   if (bombFrames > 0) {
     bombFrames--;
@@ -170,10 +203,12 @@ canvas.addEventListener("blur", () => (held = 0));
 
 // Relative dragging, so the finger does not cover the player.
 let drag = null;
+let press = null;
 canvas.addEventListener("pointerdown", (event) => {
   canvas.focus();
   canvas.setPointerCapture(event.pointerId);
   drag = { x: event.clientX, y: event.clientY };
+  press = { x: event.clientX, y: event.clientY, time: performance.now() };
 });
 canvas.addEventListener("pointermove", (event) => {
   if (!drag || !running || paused) return;
@@ -181,7 +216,23 @@ canvas.addEventListener("pointermove", (event) => {
   th08.th08_stage_move((event.clientX - drag.x) * scale, (event.clientY - drag.y) * scale);
   drag = { x: event.clientX, y: event.clientY };
 });
-for (const type of ["pointerup", "pointercancel"]) canvas.addEventListener(type, () => (drag = null));
+canvas.addEventListener("pointerup", (event) => {
+  drag = null;
+  if (!press || !running || paused) return;
+  const moved = Math.hypot(event.clientX - press.x, event.clientY - press.y);
+  if (moved < 10 && performance.now() - press.time < 400) {
+    if (th08.th08_stage_info(19)) {
+      // Upper half picks the first choice, lower half the second.
+      const top = canvas.getBoundingClientRect().top;
+      const y = ((event.clientY - top) * 480) / canvas.clientHeight;
+      pulses.push(y < 408 ? 0x10 : 0x20, 0, 0x1);
+    } else {
+      pulses.push(0x1, 0);
+    }
+  }
+  press = null;
+});
+canvas.addEventListener("pointercancel", () => (drag = press = null));
 
 export function setStage(exports, available) {
   th08 = exports;
@@ -210,7 +261,13 @@ function frame(now) {
       for (; pending >= step; pending -= step) {
         if (!paused) th08.th08_stage_frame(input());
       }
+      // A new stage brings new ANM files.
+      if (th08.th08_stage_info(16) !== generation) {
+        generation = th08.th08_stage_info(16);
+        loadTextures();
+      }
       draw();
+      drawText();
       showStatus();
     } catch (error) {
       running = false;

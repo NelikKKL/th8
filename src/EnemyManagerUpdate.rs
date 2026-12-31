@@ -65,6 +65,9 @@ impl Globals {
             }
         }
 
+        if enemy.boss && enemy.bossSlot == 0 && enemy.maxLife > 0 && !self.gui.IsDialoguePresent() {
+            self.gui.bossLifeBarTargetSize = enemy.life as f32 / enemy.maxLife as f32;
+        }
         self.UpdateDamageFlash(enemy, damageOccurred);
         if !self.gameManager.scriptedUpdateFreeze {
             enemy.bossTimer.Tick();

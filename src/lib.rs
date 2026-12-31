@@ -14,6 +14,7 @@ pub mod EnemyTimeline;
 pub mod Float3;
 pub mod GameManager;
 pub mod Global;
+pub mod Gui;
 pub mod ItemManager;
 pub mod Player;
 pub mod PlayerBomb;

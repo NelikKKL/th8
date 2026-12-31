@@ -21,6 +21,7 @@ pub const TH_BUTTON_UP: u32 = 0x10;
 pub const TH_BUTTON_DOWN: u32 = 0x20;
 pub const TH_BUTTON_LEFT: u32 = 0x40;
 pub const TH_BUTTON_RIGHT: u32 = 0x80;
+pub const TH_BUTTON_SKIP: u32 = 0x100;
 
 pub const PLAYER_STATE_ALIVE: u8 = 0;
 pub const PLAYER_STATE_SPAWNING: u8 = 1;
@@ -307,6 +308,7 @@ pub struct Player {
     pub baseShotAngle: f32,
     pub damageAccumulatorThreshold: i32,
     pub input: u32,
+    pub previousInput: u32,
     /// For the web status line.
     pub hits: u32,
 }
@@ -917,11 +919,11 @@ impl Globals {
             self.player.optionStates[index] = option;
         }
 
-        if input & TH_BUTTON_SHOOT != 0 {
+        if input & TH_BUTTON_SHOOT != 0 && !self.gui.IsDialoguePresent() {
             self.StartShooting();
         }
 
-        if self.player.focusTransitionFrames >= 30 && !self.player.bombState.isInUse {
+        if !self.gui.IsDialoguePresent() && self.player.focusTransitionFrames >= 30 && !self.player.bombState.isInUse {
             self.UpdateGaugeDrift();
         }
 
@@ -1300,6 +1302,9 @@ impl Globals {
         entry: &PlayerShotDescriptor,
         key: u32,
     ) -> bool {
+        if self.gui.IsDialoguePresent() {
+            return false;
+        }
         // SpawnPersistentShot: one live shot per timeline.
         if entry.spawnCallback == 4 {
             let index = usize::try_from(entry.fireFrame).unwrap_or(0).min(2);

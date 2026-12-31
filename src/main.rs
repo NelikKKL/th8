@@ -20,6 +20,8 @@ struct WebState {
     quad: [f32; 22],
     stage: Option<Box<Globals>>,
     drawList: DrawList,
+    /// Changes whenever a stage is loaded, so the page reloads textures.
+    stageGeneration: u32,
 }
 
 thread_local! {
@@ -186,6 +188,7 @@ pub extern "C" fn th08_stage_load(stage: usize, difficulty: i32, seed: u32, shot
         match globals.LoadStage(&mut state.archive, stage, shotType) {
             Ok(()) => {
                 state.stage = Some(globals);
+                state.stageGeneration += 1;
                 0
             }
             Err(message) => {
@@ -232,8 +235,19 @@ pub extern "C" fn th08_stage_texture(file: usize, index: usize) -> u32 {
 #[no_mangle]
 pub extern "C" fn th08_stage_frame(input: u32) {
     with(|state| {
-        if let Some(globals) = state.stage.as_mut() {
-            globals.Frame(input);
+        let Some(globals) = state.stage.as_mut() else {
+            return;
+        };
+        globals.Frame(input);
+        if globals.stageFinished {
+            match globals.AdvanceToNextStage(&mut state.archive) {
+                Ok(()) => state.stageGeneration += 1,
+                Err(message) => {
+                    globals.stageFinished = false;
+                    globals.gameCleared = true;
+                    crate::utils::DebugPrint(&message);
+                }
+            }
         }
     })
 }
@@ -279,10 +293,14 @@ pub extern "C" fn th08_batches_len() -> usize {
 
 /// 0 frame, 1 enemies, 2 bullets, 3 deaths, 4 graze, 5 boss life (-1: none),
 /// 6 spell card (-1: none), 7 lives, 8 bombs, 9 power, 10 score / 10,
-/// 11 time orbs, 12 youkai gauge, 13 game over, 14 point items.
+/// 11 time orbs, 12 youkai gauge, 13 game over, 14 point items, 15 dialogue,
+/// 16 stage generation, 17 game cleared, 18 stage, 19 dialogue choice open.
 #[no_mangle]
 pub extern "C" fn th08_stage_info(index: u32) -> i32 {
     with(|state| {
+        if index == 16 {
+            return state.stageGeneration as i32;
+        }
         let Some(g) = state.stage.as_ref() else {
             return 0;
         };
@@ -310,8 +328,34 @@ pub extern "C" fn th08_stage_info(index: u32) -> i32 {
             12 => g.gameManager.youkaiGauge,
             13 => i32::from(g.gameManager.gameOver),
             14 => g.gameManager.pointItemsCollected,
+            15 => i32::from(g.gui.IsDialoguePresent()),
+            17 => i32::from(g.gameCleared),
+            18 => g.currentStage as i32,
+            19 => i32::from(g.gui.IsDialoguePresent() && g.gui.message.selecting),
             _ => 0,
         }
+    })
+}
+
+/// Writes the text of this frame to the output and returns its length:
+/// u32 count, then per line f32 x, y, size, u32 color, align, length, bytes
+/// (Shift-JIS).
+#[no_mangle]
+pub extern "C" fn th08_stage_text() -> usize {
+    with(|state| {
+        let lines = state.stage.as_ref().map_or_else(Vec::new, |g| g.Gui_Text());
+        let mut out = (lines.len() as u32).to_le_bytes().to_vec();
+        for line in lines {
+            for value in [line.x, line.y, line.size] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            for value in [line.color, line.align, line.text.len() as u32] {
+                out.extend_from_slice(&value.to_le_bytes());
+            }
+            out.extend_from_slice(&line.text);
+        }
+        state.output = out;
+        state.output.len()
     })
 }
 

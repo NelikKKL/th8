@@ -10,7 +10,9 @@
   li { cursor: pointer; }
   canvas { width: 100%; max-width: 640px; aspect-ratio: 4 / 3; }
   select { max-width: 100%; }
-  #game { touch-action: none; }
+  #game { touch-action: none; display: block; }
+  #screenBox { position: relative; max-width: 640px; }
+  #hud { position: absolute; left: 0; top: 0; width: 100%; max-width: 640px; aspect-ratio: 4 / 3; pointer-events: none; }
 </style>
 </head>
 <body>
@@ -50,13 +52,16 @@
     <button id="start">Запустить</button>
     <button id="pause">Пауза</button>
   </p>
-  <p>Стрелки: движение. Shift: фокус. Z: стрельба. X: бомба. На телефоне тяните по полю.</p>
+  <p>Стрелки: движение. Shift: фокус. Z: стрельба и диалоги. X: бомба. Ctrl: пропуск диалога.<br>На телефоне тяните по полю; касание листает диалог.</p>
   <p>
     <label><input id="autofire" type="checkbox" checked> Стрелять постоянно</label>
     <label><input id="focus" type="checkbox"> Фокус</label>
     <button id="bomb">Бомба</button>
   </p>
-  <canvas id="game" width="640" height="480" tabindex="0"></canvas>
+  <div id="screenBox">
+    <canvas id="game" width="640" height="480" tabindex="0"></canvas>
+    <canvas id="hud" width="640" height="480"></canvas>
+  </div>
   <p id="stageStatus"></p>
 </section>
 <h2>Файлы</h2>

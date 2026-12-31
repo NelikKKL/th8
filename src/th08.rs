@@ -7,6 +7,7 @@ use crate::BulletManager::BulletManager;
 use crate::EclManager::{EclCallParameters, EclManager};
 use crate::EnemyManager::EnemyManager;
 use crate::GameManager::GameManager;
+use crate::Gui::{Gui, MessageFileName};
 use crate::Global::FileSystem;
 use crate::ItemManager::ItemManager;
 use crate::Player::{
@@ -19,6 +20,27 @@ pub const ANM_FILE_SLOT_BULLET_AND_EFFECT: usize = 0;
 pub const ANM_FILE_SLOT_ENEMY_COMMON: usize = 1;
 pub const ANM_FILE_SLOT_ENEMY_STAGE: usize = 2;
 pub const ANM_FILE_SLOT_PLAYER: usize = 3;
+pub const ANM_FILE_SLOT_FACE_PLAYER_PRIMARY: usize = 4;
+pub const ANM_FILE_SLOT_FACE_ENEMY_PRIMARY: usize = 6;
+const ANM_FILE_SLOT_COUNT: usize = 8;
+
+const g_PlayerFaceAnms: [[&str; 2]; 4] = [
+    ["face_rm00.anm", "face_yk00.anm"],
+    ["face_mr00.anm", "face_al00.anm"],
+    ["face_sk00.anm", "face_rs00.anm"],
+    ["face_ym00.anm", "face_yy00.anm"],
+];
+const g_EnemyFaceAnms: [[&str; 2]; 9] = [
+    ["face_st01.anm", ""],
+    ["face_st02.anm", ""],
+    ["face_st03.anm", ""],
+    ["face_st04a.anm", ""],
+    ["face_st04b.anm", ""],
+    ["face_st05.anm", "face_st05b.anm"],
+    ["face_st06.anm", ""],
+    ["face_st06.anm", "face_st07.anm"],
+    ["face_st08m.anm", "face_st08.anm"],
+];
 
 pub const g_StageEnemyAnms: [&str; 9] = [
     "stg1enm.anm", "stg2enm.anm", "stg3enm.anm", "stg4aenm.anm", "stg4benm.anm",
@@ -93,6 +115,12 @@ pub struct Globals {
     /// Slow motion: run one logic frame out of this many (0 and 1 are normal).
     pub framerateDivisor: u32,
     pub slowFrame: u32,
+    pub gui: Gui,
+    /// 0 is stage 1; see g_StageEclFiles.
+    pub currentStage: usize,
+    /// Set after the stage results; the caller then loads the next stage.
+    pub stageFinished: bool,
+    pub gameCleared: bool,
 }
 
 /// AnmLoaded::SetAndExecuteScriptIdx, with the file chosen by index.
@@ -120,10 +148,11 @@ impl Globals {
         let mut globals = Globals::default();
         globals.anmManager.rng.SetSeed(seed);
         globals.gameManager.SetDifficulty(difficulty);
-        globals.anmFiles = (0..4).map(|_| AnmLoaded::default()).collect();
+        globals.anmFiles = (0..ANM_FILE_SLOT_COUNT).map(|_| AnmLoaded::default()).collect();
         globals.enemyManager.Initialize();
         globals.bulletManager.Initialize();
         globals.itemManager.Initialize();
+        globals.gui.Initialize();
         globals.gameManager.SetYoukaiGaugeLimits();
         globals.player.Initialize(0);
         globals
@@ -164,6 +193,27 @@ impl Globals {
             loaded.push(LoadShtFile(&open(name)?).ok_or_else(|| format!("{name}: cannot load"))?);
         }
 
+        // Portraits and dialogue are optional: without them the stage still runs.
+        let group = if team < 4 { team } else { (team - 4) / 2 };
+        let faces = [
+            g_PlayerFaceAnms[group][0],
+            g_PlayerFaceAnms[group][1],
+            g_EnemyFaceAnms[stage][0],
+            g_EnemyFaceAnms[stage][1],
+        ];
+        for (n, name) in faces.iter().enumerate() {
+            let anm = if name.is_empty() {
+                None
+            } else {
+                open(name).ok().and_then(|data| self.anmManager.LoadAnm(data))
+            };
+            self.anmFiles[ANM_FILE_SLOT_FACE_PLAYER_PRIMARY + n] = anm.unwrap_or_default();
+        }
+        let messages = open(&MessageFileName(stage, shotType)).unwrap_or_default();
+        self.gui.Initialize();
+        self.gui.LoadMsg(messages);
+        self.currentStage = stage;
+
         self.gameManager.shotType = shotType;
         self.gameManager.SetYoukaiGaugeLimits();
         self.gameManager.SetStage(stage);
@@ -180,6 +230,42 @@ impl Globals {
             script,
         );
         self.BulletManager_AddedCallback();
+        Ok(())
+    }
+
+    /// GameManager::AdvanceToNextStage. None after a final stage.
+    pub fn NextStageIndex(&self) -> Option<usize> {
+        match self.currentStage {
+            0 => Some(1),
+            1 => Some(2),
+            // Stage 4B for the Reimu and Youmu teams, 4A for the others.
+            2 => Some(if matches!(self.gameManager.shotType, 0 | 3 | 4 | 5 | 10 | 11) { 4 } else { 3 }),
+            3 | 4 => Some(5),
+            5 => Some(if self.gameManager.finalStageRoute != 0 { 7 } else { 6 }),
+            _ => None,
+        }
+    }
+
+    /// Loads the next stage, keeping the resources of the run.
+    pub fn AdvanceToNextStage(&mut self, archive: &mut PbgArchive) -> Result<(), String> {
+        let Some(next) = self.NextStageIndex() else {
+            self.gameCleared = true;
+            self.stageFinished = false;
+            return Ok(());
+        };
+        let mut fresh = Globals::new(self.anmManager.rng.GetSeed(), self.gameManager.difficulty);
+        fresh.LoadStage(archive, next, self.gameManager.shotType)?;
+
+        let mut game = std::mem::take(&mut self.gameManager);
+        game.grazeInStage = 0;
+        game.pointItemsCollectedInStage = 0;
+        game.gameplayFrameCounter = 0;
+        game.scriptedUpdateFreeze = false;
+        game.youkaiGauge = 0;
+        game.SetStage(next);
+        fresh.gameManager = game;
+        fresh.player.hits = self.player.hits;
+        *self = fresh;
         Ok(())
     }
 
@@ -205,6 +291,7 @@ impl Globals {
         self.DrawShots(list, PLAYER_SHOT_HIT);
         self.ItemManager_OnDraw(list);
         self.BulletManager_OnDraw(list);
+        self.Gui_OnDraw(list);
 
         // Stands in for the focus effect that marks the hitbox.
         if self.player.focusMode == PLAYER_FOCUS_MODE_FOCUSED && !self.gameManager.gameOver {
@@ -217,7 +304,7 @@ impl Globals {
 
     /// One game frame, in chain priority order. `input` uses TH_BUTTON_* bits.
     pub fn Frame(&mut self, input: u32) {
-        if self.gameManager.gameOver {
+        if self.gameManager.gameOver || self.gameCleared || self.stageFinished {
             return;
         }
         if self.framerateDivisor > 1 {
@@ -226,12 +313,14 @@ impl Globals {
                 return;
             }
         }
+        self.player.previousInput = self.player.input;
         self.player.input = input;
         self.gameManager.gameplayFrameCounter += 1;
         self.Player_OnUpdate();
         self.EnemyManager_OnUpdate();
         self.BulletManager_OnUpdate();
         self.ItemManager_OnUpdate();
+        self.Gui_OnUpdate();
         self.frameCounter = self.frameCounter.wrapping_add(1);
     }
 }

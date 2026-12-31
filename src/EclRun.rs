@@ -10,6 +10,7 @@ use crate::EnemyManager::{
 };
 use crate::Float3::Float3;
 use crate::GameManager::MAX_POWER;
+use crate::Gui::DecryptSpellName;
 use crate::Global::AddNormalizeAngle;
 use crate::ItemManager::{ITEM_POINT, ITEM_POWER_BIG, ITEM_POWER_SMALL, ITEM_STATE_DEFAULT};
 use crate::ZunMath::VectorAngle;
@@ -817,6 +818,7 @@ impl Globals {
                 enemy.ResetBulletRankInfluence();
                 g.spellcardActive = true;
                 g.spellcardNumber = i32::from(g.eclManager.ReadU16(ins.offset + 0x0e));
+                g.gui.spellName = DecryptSpellName(&g.eclManager.data, ins.offset + 0x14);
             }
             123 => {
                 if g.spellcardActive {

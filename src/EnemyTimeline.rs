@@ -1,5 +1,4 @@
-//! EclTimeline::Run (EnemyTimeline.cpp). Dialogue is not ported, so "wait for
-//! message" never waits.
+//! EclTimeline::Run (EnemyTimeline.cpp).
 
 use crate::th08::Globals;
 use crate::Float3::Float3;
@@ -79,6 +78,14 @@ impl Globals {
             3 | 5 if spawnAllowed => {
                 let x = self.anmManager.rng.GetRandomF32InRange(384.0);
                 self.SpawnEnemy1(a[0], Float3::new(x, f[1], 0.0), a[2], a[3], a[4], mirrored);
+            }
+            // START_MESSAGE, WAIT_FOR_MESSAGE
+            6 => self.MsgRead(a[0]),
+            7 => {
+                if self.gui.MsgWait() {
+                    timer.Decrement(1);
+                    return false;
+                }
             }
             8 => {
                 let boss = usize::try_from(a[0]).ok().and_then(|i| self.enemyManager.bosses.get(i).copied().flatten());

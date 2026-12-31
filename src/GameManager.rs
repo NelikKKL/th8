@@ -47,6 +47,8 @@ pub struct GameManager {
     pub gameplayFrameCounter: i32,
     /// Set by the boss scripts to stop bullets, timers and the player.
     pub scriptedUpdateFreeze: bool,
+    /// 0 takes stage 6A after stage 5, 1 takes 6B.
+    pub finalStageRoute: i32,
     /// showRetryMenu in the original: the last life is gone.
     pub gameOver: bool,
 }
